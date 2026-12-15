@@ -1,0 +1,2835 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ShelfLock — Trusted Study Shelf</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'sans-serif'],
+            mono: ['JetBrains Mono', 'monospace'],
+          },
+          colors: {
+            shelf: {
+              bg: '#0B0F14',
+              card: '#11161D',
+              elevated: '#161D26',
+              border: '#1E293B',
+              emerald: '#10B981',
+              emeraldHover: '#059669',
+            }
+          }
+        }
+      }
+    };
+  </script>
+  <style>
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+    body {
+      background-color: #0B0F14;
+      color: #F8FAFC;
+      font-family: 'Inter', sans-serif;
+      margin: 0;
+      padding: 0;
+      overflow-x: hidden;
+    }
+    .protected-content {
+      user-select: none;
+      -webkit-user-select: none;
+      -moz-user-select: none;
+      -ms-user-select: none;
+    }
+    .watermark-overlay {
+      pointer-events: none;
+      user-select: none;
+      overflow: hidden;
+    }
+    ::-webkit-scrollbar {
+      width: 6px;
+      height: 6px;
+    }
+    ::-webkit-scrollbar-track {
+      background: #0B0F14;
+    }
+    ::-webkit-scrollbar-thumb {
+      background: #1E293B;
+      border-radius: 9999px;
+    }
+    ::-webkit-scrollbar-thumb:hover {
+      background: #334155;
+    }
+    input[type="range"] {
+      -webkit-appearance: none;
+      appearance: none;
+      background: transparent;
+      cursor: pointer;
+    }
+    input[type="range"]::-webkit-slider-runnable-track {
+      height: 6px;
+      border-radius: 9999px;
+      background: #1E293B;
+    }
+    input[type="range"]::-webkit-slider-thumb {
+      -webkit-appearance: none;
+      appearance: none;
+      width: 18px;
+      height: 18px;
+      border-radius: 9999px;
+      background: #10B981;
+      margin-top: -6px;
+      border: 2px solid #0B0F14;
+      box-shadow: 0 0 0 2px rgba(16, 185, 129, 0.35);
+    }
+    @keyframes pulseScan {
+      0%, 100% { transform: scale(1); opacity: 0.9; }
+      50% { transform: scale(1.08); opacity: 1; }
+    }
+    .animate-scan {
+      animation: pulseScan 1.2s ease-in-out infinite;
+    }
+  </style>
+</head>
+<body class="min-h-screen bg-[#0B0F14] text-slate-100 antialiased selection:bg-emerald-500/30 selection:text-emerald-200">
+
+  <!-- Toast Notification Banner -->
+  <div id="toast-container" class="fixed top-4 left-1/2 -translate-x-1/2 z-50 flex flex-col gap-2 w-[92%] max-w-md pointer-events-none"></div>
+
+  <!-- Biometric / Fingerprint Verification Modal -->
+  <div id="biometric-modal" class="fixed inset-0 z-50 hidden bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="w-full max-w-sm bg-[#11161D] border border-[#1E293B] rounded-2xl p-6 text-center shadow-2xl space-y-5">
+      <div class="mx-auto w-16 h-16 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center animate-scan">
+        <i data-lucide="fingerprint" class="w-8 h-8 text-emerald-400"></i>
+      </div>
+      <div class="space-y-1.5">
+        <h3 class="text-lg font-bold text-white">Device &amp; Fingerprint Lock</h3>
+        <p id="biometric-subtitle" class="text-xs text-slate-400 leading-relaxed">
+          Binding this access code permanently to your current hardware signature...
+        </p>
+      </div>
+      <div class="w-full bg-[#0B0F14] rounded-full h-2 overflow-hidden border border-[#1E293B]">
+        <div id="biometric-progress" class="bg-emerald-500 h-full w-0 transition-all duration-300 rounded-full"></div>
+      </div>
+      <p id="biometric-status-text" class="text-[11px] font-mono text-emerald-400">Verifying device enclave...</p>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 1: STUDENT LOGIN PORTAL ("Open your vault")                      -->
+  <!-- ===================================================================== -->
+  <main id="view-login" class="min-h-screen flex flex-col items-center justify-between px-4 py-8 sm:py-12">
+    <div class="w-full max-w-md mx-auto flex-1 flex flex-col justify-center space-y-6">
+      
+      <!-- Brand Header -->
+      <div class="flex items-center justify-center gap-2.5">
+        <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+          <i data-lucide="lock" class="w-5 h-5 text-emerald-400"></i>
+        </div>
+        <span class="text-xl font-bold tracking-tight text-white">ShelfLock</span>
+      </div>
+
+      <!-- Telegram Auto-Verify Banner (shown if opened inside Telegram Mini App) -->
+      <div id="tg-miniapp-banner" class="hidden rounded-2xl bg-sky-500/10 border border-sky-500/30 p-4 space-y-3">
+        <div class="flex items-start gap-3">
+          <div class="w-8 h-8 rounded-xl bg-sky-500/20 flex items-center justify-center shrink-0 mt-0.5">
+            <i data-lucide="send" class="w-4 h-4 text-sky-400"></i>
+          </div>
+          <div class="space-y-1">
+            <p class="text-xs font-semibold text-sky-300">Telegram Mini App Session Detected</p>
+            <p id="tg-user-label" class="text-xs text-slate-300">Verifying batch membership for group <span class="font-mono text-sky-300">-1005894705557</span>...</p>
+          </div>
+        </div>
+        <button id="btn-tg-instant-unlock" type="button" class="w-full py-2.5 px-4 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-semibold text-xs transition flex items-center justify-center gap-2 cursor-pointer">
+          <i data-lucide="shield-check" class="w-4 h-4"></i>
+          <span>Verify Telegram Batch &amp; Unlock</span>
+        </button>
+      </div>
+
+      <!-- Main Vault Unlock Card -->
+      <section class="bg-[#11161D] border border-[#1E293B] rounded-2xl p-6 sm:p-7 shadow-2xl space-y-5">
+        <div class="space-y-1.5">
+          <h1 class="text-2xl font-bold tracking-tight text-white">Open your vault</h1>
+          <p class="text-sm text-slate-400 leading-relaxed">
+            Enter your email and the access code from your teacher. It works on one device only.
+          </p>
+        </div>
+
+        <form id="student-login-form" class="space-y-4" novalidate>
+          <!-- Email Input -->
+          <div class="space-y-1.5">
+            <label for="login-email" class="block text-xs font-medium text-slate-300">Email</label>
+            <div class="relative">
+              <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                <i data-lucide="mail" class="w-4 h-4 text-slate-500"></i>
+              </div>
+              <input
+                type="email"
+                id="login-email"
+                placeholder="you@example.com"
+                autocomplete="email"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl pl-10 pr-4 py-3 text-sm text-white placeholder-slate-500 outline-none transition"
+              />
+            </div>
+          </div>
+
+          <!-- Access Code Input -->
+          <div class="space-y-1.5">
+            <label for="login-code" class="block text-xs font-medium text-slate-300">Access Code</label>
+            <div class="relative">
+              <div class="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none">
+                <i data-lucide="key-round" class="w-4 h-4 text-slate-500"></i>
+              </div>
+              <input
+                type="text"
+                id="login-code"
+                placeholder="SL-XXXX-XXXX"
+                autocomplete="off"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 rounded-xl pl-10 pr-4 py-3 text-sm font-mono uppercase text-white placeholder-slate-500 outline-none transition"
+              />
+            </div>
+          </div>
+
+          <!-- Inline Validation / Anti-Piracy Error Box -->
+          <div id="login-error-box" class="hidden rounded-xl bg-red-500/10 border border-red-500/30 p-3 flex items-start gap-2.5">
+            <i data-lucide="shield-alert" class="w-4 h-4 text-red-400 shrink-0 mt-0.5"></i>
+            <p id="login-error-text" class="text-xs text-red-300 leading-relaxed">That email and access code don't match.</p>
+          </div>
+
+          <!-- Primary Emerald Unlock CTA -->
+          <button
+            type="submit"
+            class="w-full bg-[#10B981] hover:bg-[#059669] active:scale-[0.99] text-slate-950 font-semibold text-sm py-3.5 px-4 rounded-xl shadow-lg shadow-emerald-500/15 flex items-center justify-center gap-2 transition cursor-pointer"
+          >
+            <i data-lucide="unlock" class="w-4 h-4"></i>
+            <span>Unlock on this device</span>
+          </button>
+
+          <!-- Secondary Preview Without Code Button -->
+          <button
+            type="button"
+            id="btn-preview-no-code"
+            class="w-full bg-[#161D26] hover:bg-[#1E293B] text-slate-200 border border-[#1E293B] font-medium text-sm py-3 px-4 rounded-xl transition cursor-pointer"
+          >
+            Preview the vault without a code
+          </button>
+        </form>
+      </section>
+
+      <!-- Cloud Status & Sample Credentials Banner -->
+      <section id="login-demo-banner" class="bg-amber-500/5 border border-amber-500/25 rounded-2xl p-4 space-y-3">
+        <div class="flex items-start gap-2.5">
+          <i data-lucide="info" class="w-4 h-4 text-amber-400 shrink-0 mt-0.5"></i>
+          <p id="login-status-text" class="text-xs text-slate-300 leading-relaxed">
+            <strong class="text-amber-300">Connecting to Supabase...</strong> Try sample login <button type="button" id="btn-fill-sample" class="underline font-mono text-amber-300 hover:text-amber-200 cursor-pointer">sample.student@example.com</button> with code <span class="font-mono font-semibold text-amber-300">SL-DEMO-2026</span>.
+          </p>
+        </div>
+
+        <!-- Second Device Simulation Toggle -->
+        <label class="flex items-center gap-3 p-3 rounded-xl bg-[#0B0F14]/90 border border-[#1E293B] cursor-pointer hover:border-slate-700 transition">
+          <input type="checkbox" id="chk-second-device" class="w-4 h-4 rounded border-slate-600 text-emerald-500 focus:ring-emerald-500 bg-[#11161D]" />
+          <div class="flex items-center gap-2 text-xs text-slate-300">
+            <i data-lucide="smartphone" class="w-3.5 h-3.5 text-slate-400"></i>
+            <span>Pretend this is a second device</span>
+          </div>
+        </label>
+      </section>
+    </div>
+
+    <!-- Subtle Bottom Admin Access Link -->
+    <footer class="pt-6 text-center">
+      <button
+        type="button"
+        id="btn-open-admin-gate"
+        class="px-4 py-2 text-xs font-medium text-slate-500 hover:text-slate-300 transition cursor-pointer"
+      >
+        Admin
+      </button>
+    </footer>
+  </main>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 2: PROTECTED STUDENT VAULT VIEWER                                -->
+  <!-- ===================================================================== -->
+  <section id="view-vault" class="hidden min-h-screen flex flex-col bg-[#0B0F14]">
+    
+    <!-- Sticky Top Header Bar -->
+    <header class="sticky top-0 z-30 bg-[#11161D]/95 backdrop-blur-md border-b border-[#1E293B] px-3 sm:px-5 py-3">
+      <div class="max-w-5xl mx-auto flex items-center justify-between gap-2">
+        
+        <!-- Chapter Switcher Dropdown Trigger -->
+        <div class="relative flex-1 min-w-0 max-w-xs">
+          <button
+            type="button"
+            id="btn-chapter-dropdown"
+            class="w-full flex items-center justify-between gap-2 bg-[#161D26] hover:bg-[#1E293B] border border-[#1E293B] rounded-xl px-3 py-2 text-left transition cursor-pointer"
+          >
+            <span id="vault-current-chapter-title" class="text-xs sm:text-sm font-semibold text-white truncate">
+              Chapter 1 — Kinematics Notes
+            </span>
+            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400 shrink-0"></i>
+          </button>
+
+          <!-- Chapters Dropdown Menu -->
+          <div
+            id="chapter-dropdown-menu"
+            class="hidden absolute left-0 mt-2 w-72 sm:w-80 bg-[#11161D] border border-[#1E293B] rounded-2xl shadow-2xl overflow-hidden z-40"
+          >
+            <div class="px-3.5 py-2.5 border-b border-[#1E293B] flex items-center justify-between">
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-400">Chapters</span>
+              <span id="vault-chapter-count-badge" class="text-[11px] font-mono text-emerald-400">2 active</span>
+            </div>
+            <div id="vault-chapter-list" class="max-h-64 overflow-y-auto divide-y divide-[#1E293B]/60"></div>
+            <div class="p-2 bg-[#0B0F14]/70 border-t border-[#1E293B]">
+              <button
+                type="button"
+                id="btn-leave-vault"
+                class="w-full flex items-center gap-2 px-3 py-2 rounded-xl text-xs font-medium text-red-400 hover:bg-red-500/10 transition cursor-pointer"
+              >
+                <i data-lucide="log-out" class="w-3.5 h-3.5"></i>
+                <span>Leave vault</span>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Refresh & Protected Session Pill -->
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            id="btn-refresh-vault"
+            title="Refresh session"
+            class="p-2 rounded-xl bg-[#161D26] hover:bg-[#1E293B] border border-[#1E293B] text-slate-300 transition cursor-pointer"
+          >
+            <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+          </button>
+
+          <div class="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-medium">
+            <i data-lucide="shield-check" class="w-3.5 h-3.5 shrink-0"></i>
+            <span id="vault-session-badge" class="truncate max-w-[140px] sm:max-w-none">Protected Session</span>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Main Protected Viewport with Dynamic Anti-Piracy Watermark -->
+    <main class="relative flex-1 max-w-4xl w-full mx-auto px-3 sm:px-6 py-5 pb-24">
+      
+      <!-- Dynamic Diagonal Tiled Watermark Layer -->
+      <div id="vault-watermark-layer" class="watermark-overlay fixed inset-0 z-20 flex flex-wrap items-center justify-center gap-12 p-4"></div>
+
+      <!-- Content Container (Scaled by Zoom Controls) -->
+      <div id="vault-zoom-wrapper" class="relative z-10 origin-top transition-transform duration-150">
+        
+        <!-- PDF / Document Viewer Card -->
+        <article id="vault-pdf-container" class="protected-content bg-white text-slate-900 rounded-2xl shadow-2xl overflow-hidden border border-slate-200">
+          <!-- Green Header Banner -->
+          <div class="bg-[#0F766E] text-white px-6 sm:px-8 py-6">
+            <div class="flex items-center justify-between gap-2 text-emerald-100 text-xs font-mono mb-1.5">
+              <span>SHELFLOCK PROTECTED DOCUMENT</span>
+              <span id="pdf-doc-badge">PDF • 1-DEVICE LOCKED</span>
+            </div>
+            <h2 id="pdf-doc-title" class="text-xl sm:text-2xl font-bold tracking-tight">Chapter 1 — Kinematics Notes</h2>
+          </div>
+
+          <!-- Document Body -->
+          <div id="pdf-doc-body" class="p-6 sm:p-8 space-y-6 text-sm sm:text-base leading-relaxed"></div>
+        </article>
+
+        <!-- Interactive Physics Simulation Card -->
+        <div id="vault-sim-container" class="hidden bg-[#11161D] border border-[#1E293B] rounded-2xl shadow-2xl overflow-hidden">
+          <div class="bg-[#161D26] border-b border-[#1E293B] px-5 py-4 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span class="text-[11px] font-mono uppercase tracking-wider text-emerald-400">Interactive Physics Simulation</span>
+              <h2 id="sim-title" class="text-lg font-bold text-white">Projectile Motion Lab</h2>
+            </div>
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-xs font-mono">
+              60 FPS Canvas
+            </span>
+          </div>
+
+          <!-- Responsive Simulation Canvas -->
+          <div class="relative w-full h-64 sm:h-80 bg-[#0B0F14] border-b border-[#1E293B]">
+            <canvas id="physics-sim-canvas" class="w-full h-full block"></canvas>
+          </div>
+
+          <!-- Simulation Controls -->
+          <div id="sim-controls-panel" class="p-5 space-y-4"></div>
+        </div>
+      </div>
+    </main>
+
+    <!-- Floating Bottom-Right Zoom Pill -->
+    <div id="vault-zoom-pill" class="fixed bottom-5 right-5 z-30 flex items-center gap-1 bg-[#161D26]/95 backdrop-blur-md border border-[#1E293B] rounded-full px-2 py-1.5 shadow-2xl">
+      <button
+        type="button"
+        id="btn-zoom-out"
+        aria-label="Zoom out"
+        class="w-8 h-8 rounded-full hover:bg-[#1E293B] flex items-center justify-center text-slate-200 transition cursor-pointer"
+      >
+        <i data-lucide="minus" class="w-4 h-4"></i>
+      </button>
+      <span id="zoom-level-label" class="px-2.5 text-xs font-mono font-semibold text-white min-w-[48px] text-center">100%</span>
+      <button
+        type="button"
+        id="btn-zoom-in"
+        aria-label="Zoom in"
+        class="w-8 h-8 rounded-full hover:bg-[#1E293B] flex items-center justify-center text-slate-200 transition cursor-pointer"
+      >
+        <i data-lucide="plus" class="w-4 h-4"></i>
+      </button>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 3: ADMIN PIN GATE                                                -->
+  <!-- ===================================================================== -->
+  <section id="view-admin-pin" class="hidden min-h-screen flex items-center justify-center px-4 py-10 bg-[#0B0F14]">
+    <div class="w-full max-w-sm bg-[#11161D] border border-[#1E293B] rounded-2xl p-6 sm:p-7 shadow-2xl space-y-6">
+      <div class="flex items-center justify-center gap-2">
+        <div class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+          <i data-lucide="lock" class="w-4 h-4 text-emerald-400"></i>
+        </div>
+        <span class="text-lg font-bold text-white">ShelfLock</span>
+      </div>
+
+      <div class="text-center space-y-1.5">
+        <div class="mx-auto w-12 h-12 rounded-2xl bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center mb-2">
+          <i data-lucide="key" class="w-5 h-5 text-emerald-400"></i>
+        </div>
+        <h2 class="text-xl font-bold text-white">Enter Admin PIN</h2>
+        <p class="text-xs text-slate-400">Default PIN is <span class="font-mono text-emerald-400">1234</span>. You can change it in Security.</p>
+      </div>
+
+      <form id="admin-pin-form" class="space-y-4">
+        <input
+          type="password"
+          id="admin-pin-input"
+          inputmode="numeric"
+          maxlength="8"
+          placeholder="••••"
+          class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-4 py-3 text-center text-lg font-mono tracking-[0.4em] text-white placeholder-slate-600 outline-none transition"
+        />
+        <p id="admin-pin-error" class="hidden text-xs text-center text-red-400">Incorrect PIN. Try 1234.</p>
+
+        <button
+          type="submit"
+          class="w-full bg-[#10B981] hover:bg-[#059669] text-slate-950 font-semibold text-sm py-3 rounded-xl transition cursor-pointer"
+        >
+          Unlock Admin
+        </button>
+
+        <button
+          type="button"
+          id="btn-pin-back-vault"
+          class="w-full text-xs font-medium text-slate-400 hover:text-white py-2 transition cursor-pointer"
+        >
+          Back to vault
+        </button>
+      </form>
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- VIEW 4: ADMIN DASHBOARD (Content / Security / Students / Logs)        -->
+  <!-- ===================================================================== -->
+  <section id="view-admin" class="hidden min-h-screen bg-[#0B0F14] pb-16">
+    
+    <!-- Top Admin Navigation Header -->
+    <header class="sticky top-0 z-30 bg-[#0B0F14]/95 backdrop-blur-md border-b border-[#1E293B] px-4 py-3.5">
+      <div class="max-w-3xl mx-auto flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <div class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+            <i data-lucide="lock" class="w-4 h-4 text-emerald-400"></i>
+          </div>
+          <span class="text-base sm:text-lg font-bold text-white">ShelfLock</span>
+          <span class="px-2 py-0.5 rounded-md bg-[#161D26] border border-[#1E293B] text-[10px] font-bold tracking-wider text-slate-300 uppercase">
+            ADMIN
+          </span>
+        </div>
+
+        <div class="flex items-center gap-2">
+          <button
+            type="button"
+            id="btn-admin-open-vault"
+            class="px-3.5 py-2 rounded-xl bg-[#161D26] hover:bg-[#1E293B] border border-[#1E293B] text-xs font-semibold text-white transition cursor-pointer"
+          >
+            Open vault
+          </button>
+          <button
+            type="button"
+            id="btn-admin-lock"
+            title="Lock Admin"
+            class="p-2 rounded-xl bg-[#161D26] hover:bg-red-500/15 hover:text-red-400 border border-[#1E293B] text-slate-300 transition cursor-pointer"
+          >
+            <i data-lucide="lock" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <div class="max-w-3xl mx-auto px-4 pt-4 space-y-4">
+      
+      <!-- Status Pills Row -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          id="btn-cloud-status-pill"
+          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-300 transition cursor-pointer"
+        >
+          <span id="cloud-status-dot" class="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span id="cloud-status-label">Checking Cloud...</span>
+        </button>
+
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#11161D] border border-[#1E293B] text-slate-300">
+          <i data-lucide="fingerprint" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Biometric + 1-Device Lock</span>
+        </span>
+
+        <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-[#11161D] border border-[#1E293B] text-slate-300">
+          <i data-lucide="users" class="w-3.5 h-3.5 text-sky-400"></i>
+          <span id="admin-student-quota-pill">Students: 3 / 900</span>
+        </span>
+      </div>
+
+      <!-- Segmented 4-Tab Bar -->
+      <nav class="grid grid-cols-4 gap-1 bg-[#11161D] border border-[#1E293B] p-1 rounded-2xl">
+        <button type="button" data-admin-tab="content" class="admin-tab-btn flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-semibold bg-[#1E293B] text-white transition cursor-pointer">
+          <i data-lucide="book-open" class="w-3.5 h-3.5"></i>
+          <span>Content</span>
+        </button>
+        <button type="button" data-admin-tab="security" class="admin-tab-btn flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer">
+          <i data-lucide="shield" class="w-3.5 h-3.5"></i>
+          <span>Security</span>
+        </button>
+        <button type="button" data-admin-tab="students" class="admin-tab-btn flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer">
+          <i data-lucide="users" class="w-3.5 h-3.5"></i>
+          <span>Students</span>
+        </button>
+        <button type="button" data-admin-tab="logs" class="admin-tab-btn flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer">
+          <i data-lucide="activity" class="w-3.5 h-3.5"></i>
+          <span>Logs</span>
+        </button>
+      </nav>
+
+      <!-- ================================================================= -->
+      <!-- TAB A: CONTENT (Chapters & Add Chapter Form)                      -->
+      <!-- ================================================================= -->
+      <div id="tab-panel-content" class="space-y-4">
+        
+        <!-- Existing Chapters Card -->
+        <div class="bg-[#11161D] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div>
+            <h2 class="text-base font-bold text-white">Chapters</h2>
+            <p class="text-xs text-slate-400">Students see active chapters in this order.</p>
+          </div>
+
+          <div id="admin-chapters-list" class="space-y-3"></div>
+        </div>
+
+        <!-- Add Chapter Form Card -->
+        <div class="bg-[#11161D] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div>
+            <h2 class="text-base font-bold text-white">Add chapter</h2>
+            <p class="text-xs text-slate-400">PDF notes or an interactive simulation link.</p>
+          </div>
+
+          <form id="form-add-chapter" class="space-y-4">
+            <div class="space-y-1.5">
+              <label class="block text-xs font-medium text-slate-300">Title</label>
+              <input
+                type="text"
+                id="new-chap-title"
+                placeholder="Chapter 2 — Laws of Motion"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none"
+              />
+            </div>
+
+            <!-- Type Segmented Toggle (PDF vs Simulation) -->
+            <div class="space-y-1.5">
+              <label class="block text-xs font-medium text-slate-300">Type</label>
+              <div class="grid grid-cols-2 gap-1 bg-[#0B0F14] border border-[#1E293B] p-1 rounded-xl">
+                <button type="button" id="btn-type-pdf" class="py-2 rounded-lg text-xs font-semibold bg-[#1E293B] text-white transition cursor-pointer">
+                  PDF
+                </button>
+                <button type="button" id="btn-type-sim" class="py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer">
+                  Simulation
+                </button>
+              </div>
+            </div>
+
+            <!-- Source Segmented Toggle (Link vs Upload) -->
+            <div id="pdf-source-group" class="space-y-1.5">
+              <label class="block text-xs font-medium text-slate-300">PDF source</label>
+              <div class="grid grid-cols-2 gap-1 bg-[#0B0F14] border border-[#1E293B] p-1 rounded-xl">
+                <button type="button" id="btn-source-link" class="py-2 rounded-lg text-xs font-semibold bg-[#1E293B] text-white transition cursor-pointer">
+                  Link
+                </button>
+                <button type="button" id="btn-source-upload" class="py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer">
+                  Upload
+                </button>
+              </div>
+            </div>
+
+            <!-- URL Input or File Picker -->
+            <div id="chap-link-input-wrap" class="space-y-1.5">
+              <label id="chap-url-label" class="block text-xs font-medium text-slate-300">PDF link</label>
+              <input
+                type="text"
+                id="new-chap-url"
+                placeholder="https://.../notes.pdf"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white placeholder-slate-500 outline-none"
+              />
+            </div>
+
+            <div id="chap-file-input-wrap" class="hidden space-y-1.5">
+              <label class="block text-xs font-medium text-slate-300">Select PDF File</label>
+              <input
+                type="file"
+                id="new-chap-file"
+                accept=".pdf"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] rounded-xl px-3 py-2 text-xs text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-lg file:border-0 file:text-xs file:font-semibold file:bg-emerald-500/20 file:text-emerald-300"
+              />
+            </div>
+
+            <button
+              type="submit"
+              class="bg-[#10B981] hover:bg-[#059669] text-slate-950 font-semibold text-xs py-2.5 px-5 rounded-xl transition cursor-pointer"
+            >
+              Add chapter
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ================================================================= -->
+      <!-- TAB B: SECURITY (Supabase Cloud, Telegram Bot & Watermark)        -->
+      <!-- ================================================================= -->
+      <div id="tab-panel-security" class="hidden space-y-4">
+        
+        <!-- Real Supabase Cloud & Bot Backend Setup Card -->
+        <div class="bg-[#11161D] border border-emerald-500/30 rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-white flex items-center gap-2">
+                <i data-lucide="database" class="w-4 h-4 text-emerald-400"></i>
+                <span>Real Supabase Cloud &amp; Bot Setup</span>
+              </h2>
+              <p class="text-xs text-slate-400">Pre-configured with your Supabase project so chapters, students, and 1-device locks sync across all devices.</p>
+            </div>
+            <span id="sec-cloud-badge" class="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/10 border border-amber-500/30 text-amber-300">
+              Checking Cloud...
+            </span>
+          </div>
+
+          <!-- Missing SQL Tables Warning Banner -->
+          <div id="sec-missing-tables-banner" class="hidden rounded-xl bg-amber-500/10 border border-amber-500/35 p-3.5 space-y-2">
+            <div class="flex items-start gap-2.5">
+              <i data-lucide="alert-triangle" class="w-4 h-4 text-amber-400 shrink-0 mt-0.5"></i>
+              <div class="space-y-1 text-xs text-amber-200/95">
+                <p class="font-semibold text-amber-300">Supabase Connected — Database Tables Not Found Yet!</p>
+                <p class="leading-relaxed">Tap <strong>1. Copy SQL Tables Script</strong> below, open your Supabase <strong>SQL Editor</strong>, paste &amp; click <strong>Run</strong>, then tap <strong>Test &amp; Sync Cloud</strong>.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+            <div class="space-y-1.5">
+              <label class="block text-xs font-medium text-slate-300">Supabase Project URL</label>
+              <input
+                type="url"
+                id="sec-sb-url"
+                placeholder="https://zubghfxehbrvgcgrdkwa.supabase.com"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white placeholder-slate-500 outline-none"
+              />
+            </div>
+            <div class="space-y-1.5">
+              <label class="block text-xs font-medium text-slate-300">Supabase Publishable / Anon Key</label>
+              <input
+                type="text"
+                id="sec-sb-key"
+                placeholder="sb_publishable_..."
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white placeholder-slate-500 outline-none"
+              />
+            </div>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              id="btn-connect-supabase"
+              class="flex-1 bg-[#10B981] hover:bg-[#059669] text-slate-950 font-semibold text-xs py-2.5 px-4 rounded-xl flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <i data-lucide="plug-zap" class="w-3.5 h-3.5"></i>
+              <span>Test &amp; Sync Cloud</span>
+            </button>
+            <button
+              type="button"
+              id="btn-disconnect-supabase"
+              class="hidden px-4 py-2.5 bg-[#0B0F14] hover:bg-red-500/10 hover:text-red-300 border border-[#1E293B] rounded-xl text-xs font-medium text-slate-300 transition cursor-pointer"
+            >
+              Disconnect
+            </button>
+          </div>
+
+          <!-- 1-Click Copyable SQL Schema & Telegram Edge Function -->
+          <div class="pt-2 border-t border-[#1E293B] grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <button
+              type="button"
+              id="btn-copy-sql-schema"
+              class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#0B0F14] hover:bg-[#161D26] border border-[#1E293B] text-xs text-slate-200 transition cursor-pointer"
+            >
+              <span class="flex items-center gap-2 font-medium">
+                <i data-lucide="file-code-2" class="w-4 h-4 text-emerald-400"></i>
+                <span>1. Copy SQL Tables Script</span>
+              </span>
+              <i data-lucide="copy" class="w-3.5 h-3.5 text-slate-400"></i>
+            </button>
+
+            <button
+              type="button"
+              id="btn-copy-edge-fn"
+              class="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#0B0F14] hover:bg-[#161D26] border border-[#1E293B] text-xs text-slate-200 transition cursor-pointer"
+            >
+              <span class="flex items-center gap-2 font-medium">
+                <i data-lucide="bot" class="w-4 h-4 text-sky-400"></i>
+                <span>2. Copy Telegram Bot Function</span>
+              </span>
+              <i data-lucide="copy" class="w-3.5 h-3.5 text-slate-400"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Telegram Bot & Batch Settings Card -->
+        <div class="bg-[#11161D] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div>
+            <h2 class="text-base font-bold text-white">Telegram bot</h2>
+            <p class="text-xs text-slate-400">Who is allowed in, and how many.</p>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-xs font-medium text-slate-300">Telegram Bot Token (Stored in Supabase Secrets)</label>
+            <input
+              type="password"
+              id="sec-bot-token"
+              placeholder="123456789:ABCdefGHIjklMNOpqrSTUvwxYZ"
+              class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white placeholder-slate-500 outline-none"
+            />
+            <p class="text-[11px] text-slate-400">Keep your real bot token inside Supabase Edge Function Secrets (<span class="font-mono text-slate-300">TELEGRAM_BOT_TOKEN</span>) so it never leaks to the browser.</p>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-xs font-medium text-slate-300">Batch Group Chat ID</label>
+            <input
+              type="text"
+              id="sec-chat-id"
+              value="-1005894705557"
+              class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white outline-none"
+            />
+            <p class="text-[11px] text-slate-400">Usually starts with -100.</p>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-xs font-medium text-slate-300">Max Student Limit</label>
+            <input
+              type="number"
+              id="sec-max-students"
+              value="900"
+              min="1"
+              max="50000"
+              class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white outline-none"
+            />
+          </div>
+
+          <!-- Fingerprint Lock Switch -->
+          <div class="flex items-center justify-between gap-4 pt-1">
+            <div>
+              <p class="text-sm font-medium text-white">Require Fingerprint Lock</p>
+              <p class="text-xs text-slate-400">Telegram on phones asks for a fingerprint. Desktops skip it and still lock to one device.</p>
+            </div>
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input type="checkbox" id="sec-req-fingerprint" checked class="sr-only peer" />
+              <div class="w-11 h-6 bg-[#1E293B] peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#10B981]"></div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Watermark & Admin PIN Card -->
+        <div class="bg-[#11161D] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div>
+            <h2 class="text-base font-bold text-white">Watermark &amp; PIN</h2>
+            <p class="text-xs text-slate-400">Shown lightly over every student screen.</p>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-xs font-medium text-slate-300">Watermark Prefix</label>
+            <input
+              type="text"
+              id="sec-watermark-prefix"
+              value="Akash Sir PW"
+              class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none"
+            />
+          </div>
+
+          <!-- Opacity Slider -->
+          <div class="space-y-2">
+            <div class="flex items-center justify-between text-xs">
+              <span class="font-medium text-slate-300">Watermark Opacity</span>
+              <span id="sec-opacity-val" class="font-mono font-bold text-emerald-400">5%</span>
+            </div>
+            <input
+              type="range"
+              id="sec-watermark-opacity"
+              min="3"
+              max="15"
+              value="5"
+              class="w-full"
+            />
+            <div class="flex justify-between text-[11px] font-mono text-slate-500">
+              <span>3%</span>
+              <span>15%</span>
+            </div>
+          </div>
+
+          <!-- Live White-Page Watermark Preview Box -->
+          <div class="relative h-24 rounded-xl bg-white overflow-hidden flex items-center justify-center border border-slate-300">
+            <div id="sec-watermark-live-preview" class="absolute inset-0 flex flex-wrap items-center justify-center gap-4 p-2 pointer-events-none select-none text-slate-900 font-mono text-[10px] font-semibold"></div>
+            <span class="relative z-10 px-3 py-1 rounded-full bg-slate-900/10 text-slate-700 text-xs font-medium">
+              Live preview on a white page
+            </span>
+          </div>
+
+          <!-- Update Admin PIN -->
+          <div class="space-y-1.5 pt-1">
+            <label class="block text-xs font-medium text-slate-300">Update Admin PIN</label>
+            <div class="flex gap-2">
+              <input
+                type="password"
+                id="sec-new-pin"
+                inputmode="numeric"
+                maxlength="8"
+                placeholder="New 4–8 digit PIN"
+                class="flex-1 bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white placeholder-slate-500 outline-none"
+              />
+              <button
+                type="button"
+                id="btn-update-pin"
+                class="px-4 py-2.5 rounded-xl bg-[#161D26] hover:bg-[#1E293B] border border-[#1E293B] text-xs font-semibold text-white transition cursor-pointer"
+              >
+                Update PIN
+              </button>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            id="btn-save-security"
+            class="w-full bg-[#10B981] hover:bg-[#059669] text-slate-950 font-semibold text-sm py-3 rounded-xl shadow-lg shadow-emerald-500/15 transition cursor-pointer"
+          >
+            Save settings
+          </button>
+        </div>
+      </div>
+
+      <!-- ================================================================= -->
+      <!-- TAB C: STUDENTS (Directory, Device Reset & Code Generator)        -->
+      <!-- ================================================================= -->
+      <div id="tab-panel-students" class="hidden space-y-4">
+        
+        <!-- Student Directory Card -->
+        <div class="bg-[#11161D] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-white">Student directory</h2>
+              <p id="dir-seats-used" class="text-xs text-slate-400">3 of 900 seats used</p>
+            </div>
+            <div class="relative w-full sm:w-52">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
+              <input
+                type="text"
+                id="student-search-input"
+                placeholder="Search"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl pl-8 pr-3 py-2 text-xs text-white placeholder-slate-500 outline-none"
+              />
+            </div>
+          </div>
+
+          <div id="admin-students-list" class="space-y-3"></div>
+        </div>
+
+        <!-- Add Web / IG Student Card -->
+        <div class="bg-[#11161D] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div>
+            <h2 class="text-base font-bold text-white">Add Web/IG Student</h2>
+            <p class="text-xs text-slate-400">One email gets one code, which works on one device.</p>
+          </div>
+
+          <form id="form-add-student" class="space-y-3.5">
+            <div class="space-y-1.5">
+              <label class="block text-xs font-medium text-slate-300">Student email</label>
+              <input
+                type="email"
+                id="new-stu-email"
+                required
+                placeholder="student@example.com"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none"
+              />
+            </div>
+
+            <div class="space-y-1.5">
+              <label class="block text-xs font-medium text-slate-300">Name (optional)</label>
+              <input
+                type="text"
+                id="new-stu-name"
+                placeholder="Student name"
+                class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl px-3.5 py-2.5 text-sm text-white placeholder-slate-500 outline-none"
+              />
+              <p class="text-[11px] text-slate-400">Shown in the watermark instead of the email.</p>
+            </div>
+
+            <button
+              type="submit"
+              class="w-full bg-[#10B981] hover:bg-[#059669] text-slate-950 font-semibold text-sm py-3 rounded-xl flex items-center justify-center gap-2 transition cursor-pointer"
+            >
+              <i data-lucide="user-plus" class="w-4 h-4"></i>
+              <span>Generate Unique Access Code</span>
+            </button>
+          </form>
+        </div>
+      </div>
+
+      <!-- ================================================================= -->
+      <!-- TAB D: LOGS (Activity Logs & Filters)                             -->
+      <!-- ================================================================= -->
+      <div id="tab-panel-logs" class="hidden space-y-4">
+        <div class="bg-[#11161D] border border-[#1E293B] rounded-2xl p-4 sm:p-5 space-y-4">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-white">Activity Logs</h2>
+              <p id="logs-count-label" class="text-xs text-slate-400">4 of 4 events</p>
+            </div>
+            <button
+              type="button"
+              id="btn-clear-logs"
+              class="px-3 py-1.5 rounded-xl bg-[#161D26] hover:bg-red-500/15 hover:text-red-300 border border-[#1E293B] text-xs font-medium text-slate-300 transition cursor-pointer"
+            >
+              Clear
+            </button>
+          </div>
+
+          <!-- Filter Chips -->
+          <div class="flex flex-wrap gap-1.5">
+            <button type="button" data-log-filter="All" class="log-filter-btn px-3 py-1 rounded-full text-xs font-semibold bg-[#10B981] text-slate-950 cursor-pointer">All</button>
+            <button type="button" data-log-filter="Access" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#161D26] text-slate-300 hover:text-white cursor-pointer">Access</button>
+            <button type="button" data-log-filter="Unlocks" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#161D26] text-slate-300 hover:text-white cursor-pointer">Unlocks</button>
+            <button type="button" data-log-filter="Blocks" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#161D26] text-slate-300 hover:text-white cursor-pointer">Blocks</button>
+            <button type="button" data-log-filter="Resets" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#161D26] text-slate-300 hover:text-white cursor-pointer">Resets</button>
+            <button type="button" data-log-filter="Admin" class="log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#161D26] text-slate-300 hover:text-white cursor-pointer">Admin</button>
+          </div>
+
+          <!-- Search Input -->
+          <div class="relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+            <input
+              type="text"
+              id="logs-search-input"
+              placeholder="Search name or event"
+              class="w-full bg-[#0B0F14] border border-[#1E293B] focus:border-emerald-500 rounded-xl pl-9 pr-3.5 py-2.5 text-xs text-white placeholder-slate-500 outline-none"
+            />
+          </div>
+
+          <!-- Horizontal Scrollable Events Table -->
+          <div class="overflow-x-auto rounded-xl border border-[#1E293B]">
+            <table class="w-full text-left border-collapse min-w-[520px]">
+              <thead>
+                <tr class="bg-[#0B0F14] border-b border-[#1E293B] text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  <th class="py-2.5 px-3">Time</th>
+                  <th class="py-2.5 px-3">Event</th>
+                  <th class="py-2.5 px-3">Who</th>
+                  <th class="py-2.5 px-3">Via</th>
+                  <th class="py-2.5 px-3">Details</th>
+                </tr>
+              </thead>
+              <tbody id="admin-logs-tbody" class="divide-y divide-[#1E293B]/70 text-xs"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- ===================================================================== -->
+  <!-- APPLICATION LOGIC (State, Security, Simulations, Supabase Sync)       -->
+  <!-- ===================================================================== -->
+  <script>
+    (function () {
+      'use strict';
+
+      const STORAGE_KEY = 'shelflock_vault_state_v3';
+      const DEVICE_KEY = 'shelflock_device_fingerprint_v3';
+
+      // Pre-configured Production Supabase Credentials
+      const DEFAULT_SUPABASE_URL = 'https://zubghfxehbrvgcgrdkwa.supabase.co';
+      const DEFAULT_SUPABASE_KEY = 'sb_publishable_QPd2BndyWWaNKs3j9xhb_A_aDJrPmo6';
+      const DEFAULT_BATCH_CHAT_ID = '-1005894705557';
+      const DEFAULT_WATERMARK_PREFIX = 'Akash Sir PW';
+      const DEFAULT_WATERMARK_OPACITY = 5;
+
+      // Generate or retrieve persistent hardware signature for current browser
+      function getCurrentDeviceId() {
+        try {
+          let id = localStorage.getItem(DEVICE_KEY);
+          if (!id) {
+            id = 'DEV-' + Math.random().toString(36).substring(2, 10).toUpperCase();
+            localStorage.setItem(DEVICE_KEY, id);
+          }
+          return id;
+        } catch (e) {
+          return 'DEV-SESSION-01';
+        }
+      }
+
+      const CURRENT_DEVICE_ID = getCurrentDeviceId();
+
+      // Default application state
+      function getDefaultState() {
+        return {
+          adminPin: '1234',
+          supabaseUrl: DEFAULT_SUPABASE_URL,
+          supabaseAnonKey: DEFAULT_SUPABASE_KEY,
+          cloudConnected: false,
+          missingTables: false,
+          botConnected: true,
+          botToken: '',
+          chatId: DEFAULT_BATCH_CHAT_ID,
+          maxStudents: 900,
+          requireFingerprint: true,
+          watermarkPrefix: DEFAULT_WATERMARK_PREFIX,
+          watermarkOpacity: DEFAULT_WATERMARK_OPACITY,
+          chapters: [
+            {
+              id: 'chap-1',
+              title: 'Chapter 1 — Kinematics Notes',
+              type: 'PDF',
+              source: 'Link',
+              url: '/samples/kinematics-notes.pdf',
+              active: true,
+              builtinKind: 'kinematics'
+            },
+            {
+              id: 'chap-2',
+              title: 'Projectile Motion Lab',
+              type: 'Simulation',
+              source: 'Link',
+              url: 'https://phet.colorado.edu/sims/html/projectile-motion',
+              active: true,
+              builtinKind: 'projectile'
+            },
+            {
+              id: 'chap-3',
+              title: 'Pendulum Lab',
+              type: 'Simulation',
+              source: 'Link',
+              url: 'https://phet.colorado.edu/sims/html/pendulum-lab',
+              active: false,
+              builtinKind: 'pendulum'
+            }
+          ],
+          students: [
+            {
+              id: 'stu-1',
+              name: 'Riya Sharma',
+              email: 'riya.sharma@batch.in',
+              via: 'TG',
+              tgId: '784512369',
+              code: 'SL-TG-7845',
+              deviceLocked: true,
+              deviceId: 'DEV-RIYA-991',
+              bypassFingerprint: false
+            },
+            {
+              id: 'stu-2',
+              name: 'Arjun Mehta',
+              email: 'arjun.mehta@batch.in',
+              via: 'TG',
+              tgId: '612098455',
+              code: 'SL-TG-6120',
+              deviceLocked: true,
+              deviceId: 'DEV-ARJUN-442',
+              bypassFingerprint: true
+            },
+            {
+              id: 'stu-3',
+              name: 'Sample Student',
+              email: 'sample.student@example.com',
+              via: 'IG / WEB',
+              tgId: null,
+              code: 'SL-DEMO-2026',
+              deviceLocked: false,
+              deviceId: null,
+              bypassFingerprint: false
+            }
+          ],
+          logs: [
+            {
+              id: 'log-1',
+              time: '15 Dec, 20:39:00',
+              event: 'Admin',
+              who: 'Admin',
+              via: 'ADMIN',
+              details: 'Admin PIN set'
+            },
+            {
+              id: 'log-2',
+              time: '15 Dec, 19:10:00',
+              event: 'Access',
+              who: 'Riya Sharma',
+              via: 'TG',
+              details: 'Opened vault'
+            },
+            {
+              id: 'log-3',
+              time: '15 Dec, 16:37:00',
+              event: 'Block',
+              who: 'Arjun Mehta',
+              via: 'TG',
+              details: 'Second device blocked'
+            },
+            {
+              id: 'log-4',
+              time: '12 Dec, 14:00:00',
+              event: 'Admin',
+              who: 'Admin',
+              via: 'ADMIN',
+              details: 'Access code generated for sample.student@example.com'
+            }
+          ]
+        };
+      }
+
+      // Load state safely from localStorage (preserving pre-configured Supabase defaults)
+      function loadState() {
+        try {
+          const raw = localStorage.getItem(STORAGE_KEY);
+          if (!raw) return getDefaultState();
+          const parsed = JSON.parse(raw);
+          const merged = Object.assign(getDefaultState(), parsed);
+          if (!merged.supabaseUrl || merged.supabaseUrl.includes('zubghfxehbrvgcgrdkwa.supabase.com')) {
+            merged.supabaseUrl = DEFAULT_SUPABASE_URL;
+          }
+          if (!merged.supabaseAnonKey) merged.supabaseAnonKey = DEFAULT_SUPABASE_KEY;
+          return merged;
+        } catch (e) {
+          return getDefaultState();
+        }
+      }
+
+      let state = loadState();
+      let supabaseClient = null;
+      let activeSession = null;
+      let activeChapterId = null;
+      let zoomPercent = 100;
+      let currentAdminTab = 'content';
+      let currentLogFilter = 'All';
+      let activeSimAnimationFrame = null;
+
+      // Format timestamp as "15 Dec, 21:20:00"
+      function formatTimestamp() {
+        const now = new Date();
+        const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+        const day = String(now.getDate()).padStart(2, '0');
+        const mon = months[now.getMonth()];
+        const hh = String(now.getHours()).padStart(2, '0');
+        const mm = String(now.getMinutes()).padStart(2, '0');
+        const ss = String(now.getSeconds()).padStart(2, '0');
+        return `${day} ${mon}, ${hh}:${mm}:${ss}`;
+      }
+
+      // Save state to localStorage + sync to Supabase if connected
+      async function saveState() {
+        try {
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+        } catch (e) {
+          console.warn('Local storage save skipped:', e);
+        }
+        if (state.cloudConnected && supabaseClient) {
+          try {
+            await pushStateToSupabase();
+          } catch (err) {
+            console.warn('Cloud sync warning:', err);
+          }
+        }
+      }
+
+      // Push an audit log entry
+      function pushLog(event, who, via, details) {
+        state.logs.unshift({
+          id: 'log-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+          time: formatTimestamp(),
+          event,
+          who,
+          via,
+          details
+        });
+        if (state.logs.length > 100) state.logs.length = 100;
+        saveState();
+      }
+
+      // Non-blocking toast notification
+      function showToast(message, type = 'success') {
+        const container = document.getElementById('toast-container');
+        const toast = document.createElement('div');
+        const colors = type === 'error'
+          ? 'bg-red-950/95 border-red-500/40 text-red-200'
+          : type === 'warning'
+            ? 'bg-amber-950/95 border-amber-500/40 text-amber-200'
+            : 'bg-[#161D26]/95 border-emerald-500/40 text-emerald-200';
+        toast.className = `pointer-events-auto px-4 py-3 rounded-xl border shadow-2xl text-xs font-medium flex items-center justify-between gap-3 backdrop-blur-md transition-all duration-200 ${colors}`;
+        toast.innerHTML = `<span>${escapeHtml(message)}</span>`;
+        container.appendChild(toast);
+        setTimeout(() => {
+          toast.style.opacity = '0';
+          toast.style.transform = 'translateY(-6px)';
+          setTimeout(() => toast.remove(), 220);
+        }, 3200);
+      }
+
+      function escapeHtml(str) {
+        return String(str || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      function copyTextSafe(text, label) {
+        const textarea = document.createElement('textarea');
+        textarea.value = text;
+        textarea.style.position = 'fixed';
+        textarea.style.opacity = '0';
+        document.body.appendChild(textarea);
+        textarea.select();
+        try {
+          document.execCommand('copy');
+          showToast(`${label} copied to clipboard!`);
+        } catch (err) {
+          showToast(`Could not copy ${label}`, 'error');
+        } finally {
+          document.body.removeChild(textarea);
+        }
+      }
+
+      function refreshIcons() {
+        if (window.lucide) {
+          window.lucide.createIcons();
+        }
+      }
+
+      // =====================================================================
+      // SUPABASE CLOUD INTEGRATION & COPYABLE BACKEND SCRIPTS
+      // =====================================================================
+      const SUPABASE_SQL_SCHEMA = `-- ShelfLock Production Schema & Seed Data (Run in Supabase SQL Editor)
+create table if not exists shelflock_settings (
+  id int primary key default 1,
+  admin_pin text not null default '1234',
+  batch_chat_id text not null default '-1005894705557',
+  max_students int not null default 900,
+  require_fingerprint boolean not null default true,
+  watermark_prefix text not null default 'Akash Sir PW',
+  watermark_opacity int not null default 5,
+  bot_connected boolean not null default true,
+  updated_at timestamptz default now()
+);
+
+create table if not exists shelflock_chapters (
+  id text primary key,
+  title text not null,
+  type text not null default 'pdf',
+  source text not null default 'Link',
+  url text not null,
+  enabled boolean not null default true,
+  sort_order int not null default 0,
+  builtin_kind text,
+  created_at timestamptz default now()
+);
+
+create table if not exists shelflock_students (
+  id text primary key,
+  email text unique not null,
+  name text,
+  access_code text not null,
+  tg_id text,
+  via text not null default 'IG/WEB',
+  device_id text,
+  bypass_fingerprint boolean not null default false,
+  created_at timestamptz default now()
+);
+
+create table if not exists shelflock_logs (
+  id text primary key,
+  time_label text not null,
+  event_type text not null,
+  actor text not null,
+  via text not null,
+  details text not null,
+  created_at timestamptz default now()
+);
+
+alter table shelflock_settings enable row level security;
+alter table shelflock_chapters enable row level security;
+alter table shelflock_students enable row level security;
+alter table shelflock_logs enable row level security;
+
+drop policy if exists "allow_all_settings" on shelflock_settings;
+drop policy if exists "allow_all_chapters" on shelflock_chapters;
+drop policy if exists "allow_all_students" on shelflock_students;
+drop policy if exists "allow_all_logs" on shelflock_logs;
+
+create policy "allow_all_settings" on shelflock_settings for all using (true) with check (true);
+create policy "allow_all_chapters" on shelflock_chapters for all using (true) with check (true);
+create policy "allow_all_students" on shelflock_students for all using (true) with check (true);
+create policy "allow_all_logs" on shelflock_logs for all using (true) with check (true);
+
+insert into shelflock_settings (id, admin_pin, batch_chat_id, max_students, require_fingerprint, watermark_prefix, watermark_opacity, bot_connected)
+values (1, '1234', '-1005894705557', 900, true, 'Akash Sir PW', 5, true)
+on conflict (id) do nothing;
+
+insert into shelflock_students (id, email, name, access_code, tg_id, via, device_id, bypass_fingerprint)
+values ('stu-sample', 'sample.student@example.com', 'Sample Student', 'SL-DEMO-2026', null, 'IG/WEB', null, false)
+on conflict (id) do nothing;`;
+
+      const TELEGRAM_EDGE_FUNCTION = `// Supabase Edge Function: supabase/functions/verify-telegram/index.ts
+// Set secret first: supabase secrets set TELEGRAM_BOT_TOKEN=your_botfather_token
+import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
+  try {
+    const { tg_user_id, chat_id = "-1005894705557" } = await req.json();
+    const botToken = Deno.env.get("TELEGRAM_BOT_TOKEN");
+    if (!botToken) throw new Error("TELEGRAM_BOT_TOKEN secret not set");
+
+    const url = "https://api.telegram.org/bot" + botToken + "/getChatMember?chat_id=" + chat_id + "&user_id=" + tg_user_id;
+    const res = await fetch(url);
+    const data = await res.json();
+
+    const status = data?.result?.status;
+    const isMember = ["creator", "administrator", "member"].includes(status);
+
+    return new Response(JSON.stringify({ ok: isMember, status }), {
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  } catch (err) {
+    return new Response(JSON.stringify({ ok: false, error: err.message }), {
+      status: 400,
+      headers: { ...corsHeaders, "Content-Type": "application/json" },
+    });
+  }
+});`;
+
+      async function pushStateToSupabase() {
+        if (!supabaseClient) return;
+        await supabaseClient.from('shelflock_settings').upsert({
+          id: 1,
+          admin_pin: state.adminPin,
+          batch_chat_id: state.chatId,
+          max_students: state.maxStudents,
+          require_fingerprint: state.requireFingerprint,
+          watermark_prefix: state.watermarkPrefix,
+          watermark_opacity: state.watermarkOpacity,
+          bot_connected: state.botConnected,
+          updated_at: new Date().toISOString()
+        });
+
+        if (state.chapters.length > 0) {
+          const chapRows = state.chapters.map((c, idx) => ({
+            id: c.id,
+            title: c.title,
+            type: c.type.toLowerCase(),
+            source: c.source || 'Link',
+            url: c.url,
+            enabled: !!c.active,
+            sort_order: idx,
+            builtin_kind: c.builtinKind || null
+          }));
+          await supabaseClient.from('shelflock_chapters').upsert(chapRows);
+        }
+
+        if (state.students.length > 0) {
+          const stuRows = state.students.map((s) => ({
+            id: s.id,
+            email: s.email,
+            name: s.name || null,
+            access_code: s.code,
+            tg_id: s.tgId || null,
+            via: s.via === 'IG / WEB' ? 'IG/WEB' : s.via,
+            device_id: s.deviceLocked ? (s.deviceId || 'LOCKED') : null,
+            bypass_fingerprint: !!s.bypassFingerprint
+          }));
+          await supabaseClient.from('shelflock_students').upsert(stuRows);
+        }
+
+        if (state.logs.length > 0) {
+          const latestLogs = state.logs.slice(0, 30).map((l) => ({
+            id: l.id,
+            time_label: l.time,
+            event_type: l.event,
+            actor: l.who,
+            via: l.via,
+            details: l.details
+          }));
+          await supabaseClient.from('shelflock_logs').upsert(latestLogs);
+        }
+      }
+
+      async function connectAndSyncSupabase(url, anonKey, silent = false) {
+        if (!url || !anonKey) {
+          if (!silent) showToast('Please enter both Supabase URL and Key', 'error');
+          return;
+        }
+        url = url.trim().replace(/\.supabase\.com\/?$/i, '.supabase.co');
+        if (!window.supabase) {
+          if (!silent) showToast('Supabase SDK not loaded. Check internet connection.', 'error');
+          return;
+        }
+        const btn = document.getElementById('btn-connect-supabase');
+        if (btn && !silent) {
+          btn.disabled = true;
+          btn.textContent = 'Syncing Cloud...';
+        }
+
+        try {
+          const client = window.supabase.createClient(url, anonKey);
+          const { data: settingsData, error: settingsErr } = await client
+            .from('shelflock_settings')
+            .select('*')
+            .eq('id', 1)
+            .maybeSingle();
+
+          if (settingsErr) {
+            const isMissingTable = settingsErr.code === '42P01' || /does not exist|schema cache/i.test(settingsErr.message || '');
+            state.supabaseUrl = url;
+            state.supabaseAnonKey = anonKey;
+            state.cloudConnected = false;
+            state.missingTables = isMissingTable;
+            supabaseClient = null;
+            localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+
+            if (isMissingTable) {
+              if (!silent) showToast('Connected to Supabase! Run the SQL Tables Script in SQL Editor to finish setup.', 'warning');
+            } else if (!silent) {
+              showToast('Supabase error: ' + settingsErr.message, 'error');
+            }
+            updateLoginStatusBanner();
+            if (!document.getElementById('view-admin').classList.contains('hidden')) {
+              renderAdminDashboard();
+            }
+            return;
+          }
+
+          supabaseClient = client;
+          state.supabaseUrl = url;
+          state.supabaseAnonKey = anonKey;
+          state.cloudConnected = true;
+          state.missingTables = false;
+
+          const { data: remoteChaps } = await client.from('shelflock_chapters').select('*').order('sort_order', { ascending: true });
+          const { data: remoteStus } = await client.from('shelflock_students').select('*');
+          const { data: remoteLogs } = await client.from('shelflock_logs').select('*').order('created_at', { ascending: false }).limit(50);
+
+          if (settingsData) {
+            state.adminPin = settingsData.admin_pin || state.adminPin;
+            state.chatId = settingsData.batch_chat_id || state.chatId;
+            state.maxStudents = settingsData.max_students || state.maxStudents;
+            state.requireFingerprint = settingsData.require_fingerprint;
+            state.watermarkPrefix = settingsData.watermark_prefix || state.watermarkPrefix;
+            state.watermarkOpacity = settingsData.watermark_opacity || state.watermarkOpacity;
+            state.botConnected = settingsData.bot_connected;
+          }
+          if (remoteChaps && remoteChaps.length > 0) {
+            state.chapters = remoteChaps.map((c) => ({
+              id: c.id,
+              title: c.title,
+              type: (c.type || '').toLowerCase() === 'simulation' ? 'Simulation' : 'PDF',
+              source: c.source || 'Link',
+              url: c.url,
+              active: !!c.enabled,
+              builtinKind: c.builtin_kind
+            }));
+          }
+          if (remoteStus && remoteStus.length > 0) {
+            state.students = remoteStus.map((s) => ({
+              id: s.id,
+              name: s.name,
+              email: s.email,
+              via: s.via === 'IG/WEB' ? 'IG / WEB' : s.via,
+              tgId: s.tg_id,
+              code: s.access_code,
+              deviceLocked: !!s.device_id,
+              deviceId: s.device_id,
+              bypassFingerprint: !!s.bypass_fingerprint
+            }));
+          }
+          if (remoteLogs && remoteLogs.length > 0) {
+            state.logs = remoteLogs.map((l) => ({
+              id: l.id,
+              time: l.time_label,
+              event: l.event_type,
+              who: l.actor,
+              via: l.via,
+              details: l.details
+            }));
+          }
+
+          await pushStateToSupabase();
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
+          updateLoginStatusBanner();
+          if (!silent) {
+            pushLog('Admin', 'Admin', 'CLOUD', 'Synced with Supabase Live');
+            showToast('Cloud Connected (Supabase Live)!');
+          }
+          if (!document.getElementById('view-admin').classList.contains('hidden')) {
+            renderAdminDashboard();
+          }
+        } catch (err) {
+          state.cloudConnected = false;
+          supabaseClient = null;
+          if (!silent) showToast('Supabase connection failed: ' + err.message, 'error');
+        } finally {
+          if (btn && !silent) {
+            btn.disabled = false;
+            btn.innerHTML = '<i data-lucide="plug-zap" class="w-3.5 h-3.5"></i><span>Test &amp; Sync Cloud</span>';
+            refreshIcons();
+          }
+        }
+      }
+
+      // =====================================================================
+      // VIEW ROUTING
+      // =====================================================================
+      function stopActiveSim() {
+        if (activeSimAnimationFrame) {
+          cancelAnimationFrame(activeSimAnimationFrame);
+          activeSimAnimationFrame = null;
+        }
+      }
+
+      function updateLoginStatusBanner() {
+        const banner = document.getElementById('login-demo-banner');
+        const bannerText = document.getElementById('login-status-text');
+        if (!banner || !bannerText) return;
+
+        if (state.cloudConnected) {
+          banner.className = 'bg-emerald-500/5 border border-emerald-500/25 rounded-2xl p-4 space-y-3';
+          bannerText.innerHTML = `<strong class="text-emerald-400">Cloud Connected (Supabase Live).</strong> Device locks and access codes are verified in real time. Sample: <button type="button" id="btn-fill-sample-live" class="underline font-mono text-emerald-300 hover:text-emerald-200 cursor-pointer">sample.student@example.com</button> / <span class="font-mono font-semibold text-emerald-300">SL-DEMO-2026</span>.`;
+          const liveFill = document.getElementById('btn-fill-sample-live');
+          if (liveFill) {
+            liveFill.addEventListener('click', () => {
+              document.getElementById('login-email').value = 'sample.student@example.com';
+              document.getElementById('login-code').value = 'SL-DEMO-2026';
+              clearLoginError();
+            });
+          }
+        } else if (state.missingTables) {
+          banner.className = 'bg-amber-500/5 border border-amber-500/25 rounded-2xl p-4 space-y-3';
+          bannerText.innerHTML = `<strong class="text-amber-300">Supabase Connected — Create Tables in Admin → Security.</strong> Try sample login <button type="button" id="btn-fill-sample-warn" class="underline font-mono text-amber-300 hover:text-amber-200 cursor-pointer">sample.student@example.com</button> with code <span class="font-mono font-semibold text-amber-300">SL-DEMO-2026</span>.`;
+          const warnFill = document.getElementById('btn-fill-sample-warn');
+          if (warnFill) {
+            warnFill.addEventListener('click', () => {
+              document.getElementById('login-email').value = 'sample.student@example.com';
+              document.getElementById('login-code').value = 'SL-DEMO-2026';
+              clearLoginError();
+            });
+          }
+        }
+      }
+
+      function showView(viewId) {
+        stopActiveSim();
+        ['view-login', 'view-vault', 'view-admin-pin', 'view-admin'].forEach((id) => {
+          document.getElementById(id).classList.add('hidden');
+        });
+        document.getElementById(viewId).classList.remove('hidden');
+
+        if (viewId === 'view-login') {
+          updateLoginStatusBanner();
+        }
+        refreshIcons();
+      }
+
+      // =====================================================================
+      // TELEGRAM MINI APP DETECTION
+      // =====================================================================
+      function setupTelegramMiniApp() {
+        const tg = window.Telegram && window.Telegram.WebApp;
+        if (tg && tg.initDataUnsafe && tg.initDataUnsafe.user) {
+          tg.ready();
+          tg.expand();
+          const u = tg.initDataUnsafe.user;
+          const displayName = [u.first_name, u.last_name].filter(Boolean).join(' ') || ('TG User ' + u.id);
+          document.getElementById('tg-miniapp-banner').classList.remove('hidden');
+          document.getElementById('tg-user-label').innerHTML = `Welcome <strong>${escapeHtml(displayName)}</strong> (ID: <span class="font-mono text-sky-300">${u.id}</span>). Batch group <span class="font-mono text-sky-300">${escapeHtml(state.chatId)}</span> ready.`;
+
+          document.getElementById('btn-tg-instant-unlock').addEventListener('click', () => {
+            let student = state.students.find((s) => String(s.tgId) === String(u.id));
+            if (!student) {
+              student = {
+                id: 'stu-tg-' + u.id,
+                name: displayName,
+                email: `${u.username || u.id}@telegram.user`,
+                via: 'TG',
+                tgId: String(u.id),
+                code: 'SL-TG-' + String(u.id).slice(-4),
+                deviceLocked: false,
+                deviceId: null,
+                bypassFingerprint: false
+              };
+              state.students.unshift(student);
+            }
+            handleStudentUnlockFlow(student, 'TG');
+          });
+        }
+      }
+
+      // =====================================================================
+      // BIOMETRIC MODAL & 1-DEVICE LOCK FLOW
+      // =====================================================================
+      function runBiometricVerification(student, onSuccess) {
+        const modal = document.getElementById('biometric-modal');
+        const bar = document.getElementById('biometric-progress');
+        const status = document.getElementById('biometric-status-text');
+        const subtitle = document.getElementById('biometric-subtitle');
+
+        subtitle.textContent = `Binding ${student.email} permanently to device signature ${CURRENT_DEVICE_ID}...`;
+        bar.style.width = '10%';
+        status.textContent = 'Scanning biometric / WebAuthn enclave...';
+        modal.classList.remove('hidden');
+        refreshIcons();
+
+        setTimeout(() => {
+          bar.style.width = '58%';
+          status.textContent = 'Generating cryptographic device hash...';
+        }, 380);
+
+        setTimeout(() => {
+          bar.style.width = '100%';
+          status.textContent = 'Device locked & verified!';
+        }, 820);
+
+        setTimeout(() => {
+          modal.classList.add('hidden');
+          bar.style.width = '0%';
+          onSuccess();
+        }, 1150);
+      }
+
+      function showLoginError(msg) {
+        const box = document.getElementById('login-error-box');
+        const text = document.getElementById('login-error-text');
+        text.textContent = msg;
+        box.classList.remove('hidden');
+        refreshIcons();
+      }
+
+      function clearLoginError() {
+        document.getElementById('login-error-box').classList.add('hidden');
+      }
+
+      function handleStudentUnlockFlow(student, viaChannel = 'IG / WEB') {
+        const pretendSecondDevice = document.getElementById('chk-second-device').checked;
+        const actorName = student.name || student.email;
+
+        if (pretendSecondDevice) {
+          pushLog('Block', actorName, viaChannel === 'TG' ? 'TG' : 'WEB', 'Second device blocked');
+          showLoginError('Access blocked: This code is already locked to another device. Ask your teacher to reset your device lock.');
+          return;
+        }
+
+        if (student.deviceLocked && student.deviceId && student.deviceId !== CURRENT_DEVICE_ID) {
+          pushLog('Block', actorName, viaChannel === 'TG' ? 'TG' : 'WEB', 'Second device blocked');
+          showLoginError(`Access blocked: Locked to hardware ID ${student.deviceId}. Ask Admin to reset device lock.`);
+          return;
+        }
+
+        const completeUnlock = () => {
+          student.deviceLocked = true;
+          student.deviceId = CURRENT_DEVICE_ID;
+          pushLog('Unlocks', actorName, viaChannel === 'TG' ? 'TG' : 'WEB', `Unlocked on ${CURRENT_DEVICE_ID}`);
+          activeSession = {
+            name: actorName,
+            email: student.email,
+            isPreview: false
+          };
+          openVaultView();
+        };
+
+        const needsBiometric = state.requireFingerprint && !student.bypassFingerprint && !student.deviceLocked;
+        if (needsBiometric) {
+          runBiometricVerification(student, completeUnlock);
+        } else {
+          completeUnlock();
+        }
+      }
+
+      document.getElementById('student-login-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        clearLoginError();
+
+        const emailVal = document.getElementById('login-email').value.trim().toLowerCase();
+        const codeVal = document.getElementById('login-code').value.trim().toUpperCase();
+
+        if (!emailVal || !codeVal) {
+          showLoginError('Please enter both your email and access code.');
+          return;
+        }
+
+        const matchedStudent = state.students.find(
+          (s) => s.email.toLowerCase() === emailVal && s.code.toUpperCase() === codeVal
+        );
+
+        if (!matchedStudent) {
+          pushLog('Block', emailVal, 'WEB', 'Invalid email or access code');
+          showLoginError("That email and access code don't match.");
+          return;
+        }
+
+        handleStudentUnlockFlow(matchedStudent, matchedStudent.via);
+      });
+
+      document.getElementById('btn-fill-sample').addEventListener('click', () => {
+        document.getElementById('login-email').value = 'sample.student@example.com';
+        document.getElementById('login-code').value = 'SL-DEMO-2026';
+        clearLoginError();
+      });
+
+      document.getElementById('btn-preview-no-code').addEventListener('click', () => {
+        clearLoginError();
+        activeSession = {
+          name: 'Preview Student',
+          email: 'preview@shelflock.app',
+          isPreview: true
+        };
+        pushLog('Access', 'Preview Student', 'PREVIEW', 'Opened vault preview without code');
+        openVaultView();
+      });
+
+      // =====================================================================
+      // PROTECTED VAULT VIEWER, DYNAMIC WATERMARK & SIMULATIONS
+      // =====================================================================
+      function renderWatermarkOverlay() {
+        const layer = document.getElementById('vault-watermark-layer');
+        const identity = activeSession ? activeSession.name : 'Student';
+        const stamp = `${state.watermarkPrefix} • ${identity} • ${formatTimestamp()}`;
+        const opacityDecimal = Math.max(0.03, Math.min(0.15, state.watermarkOpacity / 100));
+
+        let tilesHtml = '';
+        for (let i = 0; i < 24; i++) {
+          tilesHtml += `<span class="font-mono text-xs font-semibold tracking-wider text-slate-400 whitespace-nowrap -rotate-24 select-none" style="transform: rotate(-24deg); opacity: ${opacityDecimal};">${escapeHtml(stamp)}</span>`;
+        }
+        layer.innerHTML = tilesHtml;
+      }
+
+      function renderVaultChapterDropdown() {
+        const activeChapters = state.chapters.filter((c) => c.active);
+        const listEl = document.getElementById('vault-chapter-list');
+        const badgeEl = document.getElementById('vault-chapter-count-badge');
+        badgeEl.textContent = `${activeChapters.length} active`;
+
+        if (activeChapters.length === 0) {
+          listEl.innerHTML = `<div class="p-4 text-xs text-slate-400 text-center">No active chapters enabled by teacher.</div>`;
+          return;
+        }
+
+        listEl.innerHTML = activeChapters.map((chap) => {
+          const isSelected = chap.id === activeChapterId;
+          const isSim = chap.type === 'Simulation';
+          const pillBadge = isSim
+            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[10px] font-bold"><i data-lucide="monitor-play" class="w-3 h-3"></i> SIMULATION</span>`
+            : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold"><i data-lucide="file-text" class="w-3 h-3"></i> PDF</span>`;
+
+          return `
+            <button type="button" data-select-chap="${chap.id}" class="w-full px-3.5 py-3 flex items-center justify-between gap-2 text-left hover:bg-[#161D26] transition cursor-pointer ${isSelected ? 'bg-emerald-500/10' : ''}">
+              <div class="min-w-0 flex-1 space-y-1">
+                <div>${pillBadge}</div>
+                <p class="text-xs font-semibold text-white truncate">${escapeHtml(chap.title)}</p>
+              </div>
+              ${isSelected ? '<i data-lucide="check" class="w-4 h-4 text-emerald-400 shrink-0"></i>' : ''}
+            </button>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('[data-select-chap]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-select-chap');
+            document.getElementById('chapter-dropdown-menu').classList.add('hidden');
+            selectVaultChapter(id);
+          });
+        });
+        refreshIcons();
+      }
+
+      function selectVaultChapter(chapId) {
+        stopActiveSim();
+        const activeChapters = state.chapters.filter((c) => c.active);
+        const chapter = activeChapters.find((c) => c.id === chapId) || activeChapters[0];
+
+        if (!chapter) {
+          document.getElementById('vault-current-chapter-title').textContent = 'No active chapters';
+          document.getElementById('vault-pdf-container').classList.remove('hidden');
+          document.getElementById('vault-sim-container').classList.add('hidden');
+          document.getElementById('pdf-doc-title').textContent = 'Vault Empty';
+          document.getElementById('pdf-doc-body').innerHTML = `<p class="text-slate-500">Your teacher has not enabled any chapters yet.</p>`;
+          return;
+        }
+
+        activeChapterId = chapter.id;
+        document.getElementById('vault-current-chapter-title').textContent = chapter.title;
+        renderVaultChapterDropdown();
+
+        const pdfContainer = document.getElementById('vault-pdf-container');
+        const simContainer = document.getElementById('vault-sim-container');
+        const zoomPill = document.getElementById('vault-zoom-pill');
+
+        if (chapter.type === 'Simulation') {
+          pdfContainer.classList.add('hidden');
+          simContainer.classList.remove('hidden');
+          zoomPill.classList.add('hidden');
+          document.getElementById('sim-title').textContent = chapter.title;
+          mountInteractiveSimulation(chapter);
+        } else {
+          simContainer.classList.add('hidden');
+          pdfContainer.classList.remove('hidden');
+          zoomPill.classList.remove('hidden');
+          renderPdfDocumentContent(chapter);
+        }
+      }
+
+      function renderPdfDocumentContent(chapter) {
+        document.getElementById('pdf-doc-title').textContent = chapter.title;
+        document.getElementById('pdf-doc-badge').textContent = `${chapter.source || 'PDF'} • PROTECTED`;
+        const bodyEl = document.getElementById('pdf-doc-body');
+
+        if (chapter.builtinKind === 'kinematics') {
+          bodyEl.innerHTML = `
+            <p class="text-xs font-mono text-slate-500 border-b border-slate-200 pb-3">
+              Sample notes (replace with your own PDF in Admin) • Source: ${escapeHtml(chapter.url)}
+            </p>
+
+            <div class="space-y-2">
+              <h3 class="text-base sm:text-lg font-bold text-slate-900">1. Displacement, velocity and acceleration</h3>
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 font-mono text-xs sm:text-sm text-slate-800 space-y-1.5">
+                <p>v = u + at</p>
+                <p>s = ut + (1/2) &middot; a &middot; t&sup2;</p>
+                <p>v&sup2; = u&sup2; + 2as</p>
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <h3 class="text-base sm:text-lg font-bold text-slate-900">2. Average velocity</h3>
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 font-mono text-xs sm:text-sm text-slate-800">
+                <p>v_avg = total displacement / total time</p>
+              </div>
+            </div>
+
+            <div class="space-y-2">
+              <h3 class="text-base sm:text-lg font-bold text-slate-900">3. Relative velocity</h3>
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 font-mono text-xs sm:text-sm text-slate-800">
+                <p>v_AB = v_A &minus; v_B</p>
+              </div>
+            </div>
+
+            <div class="pt-4 border-t border-slate-200 space-y-3">
+              <div class="bg-[#0F766E] text-white px-5 py-3.5 rounded-xl">
+                <h4 class="text-base font-bold">Projectile Motion</h4>
+              </div>
+              <div class="bg-slate-50 border border-slate-200 rounded-xl p-4 font-mono text-xs sm:text-sm text-slate-800 space-y-1.5">
+                <p>Time of flight: T = 2u sin(&theta;) / g</p>
+                <p>Maximum height: H = u&sup2; sin&sup2;(&theta;) / (2g)</p>
+                <p>Range: R = u&sup2; sin(2&theta;) / g</p>
+              </div>
+              <p class="text-xs sm:text-sm text-slate-700">
+                Range is maximum at &theta; = 45 degrees. Complementary angles (&theta; and 90&deg; &minus; &theta;) give the same horizontal range.
+              </p>
+            </div>
+
+            <div class="pt-4 border-t border-slate-200 space-y-3">
+              <div class="bg-[#0F766E] text-white px-5 py-3.5 rounded-xl">
+                <h4 class="text-base font-bold">Practice Set</h4>
+              </div>
+              <ol class="list-decimal pl-5 space-y-2 text-xs sm:text-sm text-slate-800">
+                <li>A car accelerates from rest at 2 m/s&sup2; for 10 s. Find s.</li>
+                <li>A stone is dropped from 80 m. Find the time to reach the ground.</li>
+                <li>Two trains approach each other at 54 km/h and 36 km/h. Find the relative speed in m/s.</li>
+                <li>Find the angle for which range equals maximum height &times; 4.</li>
+              </ol>
+              <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-3.5 font-mono text-xs text-emerald-900">
+                <strong>Answers:</strong> 100 m, 4.04 s, 25 m/s, 45 degrees
+              </div>
+            </div>
+          `;
+        } else {
+          bodyEl.innerHTML = `
+            <div class="rounded-xl bg-slate-50 border border-slate-200 p-4 space-y-2">
+              <p class="text-xs font-mono text-slate-500">Linked Resource: <span class="text-slate-800 break-all">${escapeHtml(chapter.url)}</span></p>
+              <p class="text-sm text-slate-700 leading-relaxed">
+                This chapter is protected under <strong>ShelfLock 1-Device DRM</strong>. Screenshots, screen sharing, and unauthorized forwarding are watermarked with your identity.
+              </p>
+            </div>
+            <div class="space-y-3 text-sm text-slate-800">
+              <h3 class="font-bold text-base">Key Concepts &amp; Formula Summary</h3>
+              <p>1. Always define a consistent coordinate frame and sign convention before writing equations of motion.</p>
+              <p>2. Free-body diagrams isolate external forces acting on each mass independently.</p>
+              <p>3. Conservation of mechanical energy applies whenever non-conservative work is zero.</p>
+            </div>
+          `;
+        }
+      }
+
+      // Interactive 60 FPS Physics Canvas Simulation
+      function mountInteractiveSimulation(chapter) {
+        const controlsPanel = document.getElementById('sim-controls-panel');
+        const canvas = document.getElementById('physics-sim-canvas');
+        const ctx = canvas.getContext('2d');
+        const isPendulum = chapter.builtinKind === 'pendulum' || /pendulum/i.test(chapter.title);
+
+        function resizeCanvas() {
+          const rect = canvas.parentElement.getBoundingClientRect();
+          canvas.width = Math.max(300, rect.width);
+          canvas.height = Math.max(220, rect.height);
+        }
+        resizeCanvas();
+
+        if (isPendulum) {
+          let lengthM = 1.6;
+          let angleDeg = 32;
+          let t = 0;
+
+          controlsPanel.innerHTML = `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div class="space-y-1.5">
+                <div class="flex justify-between text-xs">
+                  <span class="text-slate-300 font-medium">String Length (L)</span>
+                  <span id="sim-len-val" class="font-mono text-emerald-400">1.6 m</span>
+                </div>
+                <input type="range" id="sim-len-slider" min="0.6" max="2.6" step="0.1" value="1.6" class="w-full" />
+              </div>
+              <div class="space-y-1.5">
+                <div class="flex justify-between text-xs">
+                  <span class="text-slate-300 font-medium">Release Angle (&theta;)</span>
+                  <span id="sim-ang-val" class="font-mono text-emerald-400">32&deg;</span>
+                </div>
+                <input type="range" id="sim-ang-slider" min="10" max="65" step="1" value="32" class="w-full" />
+              </div>
+            </div>
+            <p id="sim-pendulum-readout" class="text-xs font-mono text-slate-400">Time Period T = 2&pi;&radic;(L/g) = 2.54 s</p>
+          `;
+
+          document.getElementById('sim-len-slider').addEventListener('input', (e) => {
+            lengthM = parseFloat(e.target.value);
+            document.getElementById('sim-len-val').textContent = `${lengthM.toFixed(1)} m`;
+            const T = 2 * Math.PI * Math.sqrt(lengthM / 9.8);
+            document.getElementById('sim-pendulum-readout').textContent = `Time Period T = 2π√(L/g) = ${T.toFixed(2)} s`;
+          });
+          document.getElementById('sim-ang-slider').addEventListener('input', (e) => {
+            angleDeg = parseFloat(e.target.value);
+            document.getElementById('sim-ang-val').textContent = `${angleDeg}°`;
+          });
+
+          function loopPendulum() {
+            resizeCanvas();
+            const w = canvas.width;
+            const h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+
+            ctx.strokeStyle = '#1E293B';
+            ctx.lineWidth = 1;
+            for (let gx = 0; gx < w; gx += 32) {
+              ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+            }
+            for (let gy = 0; gy < h; gy += 32) {
+              ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+            }
+
+            const g = 9.8;
+            const omega = Math.sqrt(g / lengthM);
+            const theta0 = (angleDeg * Math.PI) / 180;
+            const theta = theta0 * Math.cos(omega * t);
+            t += 0.025;
+
+            const pivotX = w / 2;
+            const pivotY = 28;
+            const pxLen = Math.min(h - 70, lengthM * 78);
+            const bobX = pivotX + pxLen * Math.sin(theta);
+            const bobY = pivotY + pxLen * Math.cos(theta);
+
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(pivotX - 40, pivotY - 6, 80, 6);
+
+            ctx.strokeStyle = '#94A3B8';
+            ctx.lineWidth = 2.5;
+            ctx.beginPath();
+            ctx.moveTo(pivotX, pivotY);
+            ctx.lineTo(bobX, bobY);
+            ctx.stroke();
+
+            ctx.fillStyle = '#10B981';
+            ctx.beginPath();
+            ctx.arc(bobX, bobY, 15, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#ECFDF5';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            activeSimAnimationFrame = requestAnimationFrame(loopPendulum);
+          }
+          loopPendulum();
+        } else {
+          let velocity = 28;
+          let launchAngle = 45;
+          let simTime = 0;
+
+          controlsPanel.innerHTML = `
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div class="space-y-1.5">
+                <div class="flex justify-between text-xs">
+                  <span class="text-slate-300 font-medium">Initial Speed (u)</span>
+                  <span id="sim-vel-val" class="font-mono text-emerald-400">28 m/s</span>
+                </div>
+                <input type="range" id="sim-vel-slider" min="15" max="42" step="1" value="28" class="w-full" />
+              </div>
+              <div class="space-y-1.5">
+                <div class="flex justify-between text-xs">
+                  <span class="text-slate-300 font-medium">Launch Angle (&theta;)</span>
+                  <span id="sim-proj-ang-val" class="font-mono text-emerald-400">45&deg;</span>
+                </div>
+                <input type="range" id="sim-proj-ang-slider" min="15" max="80" step="1" value="45" class="w-full" />
+              </div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <p id="sim-proj-readout" class="text-xs font-mono text-emerald-400">Range: 80.0 m • Max Height: 20.0 m</p>
+              <button type="button" id="btn-sim-fire" class="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-semibold text-xs cursor-pointer">
+                Re-Launch
+              </button>
+            </div>
+          `;
+
+          function updateProjReadout() {
+            const rad = (launchAngle * Math.PI) / 180;
+            const g = 9.8;
+            const R = (velocity * velocity * Math.sin(2 * rad)) / g;
+            const H = (velocity * velocity * Math.pow(Math.sin(rad), 2)) / (2 * g);
+            document.getElementById('sim-proj-readout').textContent = `Range: ${R.toFixed(1)} m • Max Height: ${H.toFixed(1)} m`;
+          }
+          updateProjReadout();
+
+          document.getElementById('sim-vel-slider').addEventListener('input', (e) => {
+            velocity = parseFloat(e.target.value);
+            document.getElementById('sim-vel-val').textContent = `${velocity} m/s`;
+            simTime = 0;
+            updateProjReadout();
+          });
+          document.getElementById('sim-proj-ang-slider').addEventListener('input', (e) => {
+            launchAngle = parseFloat(e.target.value);
+            document.getElementById('sim-proj-ang-val').textContent = `${launchAngle}°`;
+            simTime = 0;
+            updateProjReadout();
+          });
+          document.getElementById('btn-sim-fire').addEventListener('click', () => {
+            simTime = 0;
+          });
+
+          function loopProjectile() {
+            resizeCanvas();
+            const w = canvas.width;
+            const h = canvas.height;
+            ctx.clearRect(0, 0, w, h);
+
+            ctx.strokeStyle = '#1E293B';
+            ctx.lineWidth = 1;
+            for (let gx = 0; gx < w; gx += 32) {
+              ctx.beginPath(); ctx.moveTo(gx, 0); ctx.lineTo(gx, h); ctx.stroke();
+            }
+            for (let gy = 0; gy < h; gy += 32) {
+              ctx.beginPath(); ctx.moveTo(0, gy); ctx.lineTo(w, gy); ctx.stroke();
+            }
+
+            const groundY = h - 28;
+            const originX = 36;
+            ctx.strokeStyle = '#334155';
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            ctx.moveTo(0, groundY);
+            ctx.lineTo(w, groundY);
+            ctx.stroke();
+
+            const rad = (launchAngle * Math.PI) / 180;
+            const g = 9.8;
+            const totalT = (2 * velocity * Math.sin(rad)) / g;
+            const scale = Math.min((w - 72) / 185, (h - 56) / 95);
+
+            ctx.strokeStyle = 'rgba(16, 185, 129, 0.35)';
+            ctx.setLineDash([5, 5]);
+            ctx.lineWidth = 2;
+            ctx.beginPath();
+            for (let st = 0; st <= totalT; st += totalT / 50) {
+              const px = originX + velocity * Math.cos(rad) * st * scale;
+              const py = groundY - (velocity * Math.sin(rad) * st - 0.5 * g * st * st) * scale;
+              if (st === 0) ctx.moveTo(px, py);
+              else ctx.lineTo(px, py);
+            }
+            ctx.stroke();
+            ctx.setLineDash([]);
+
+            const curT = Math.min(simTime, totalT);
+            const ballX = originX + velocity * Math.cos(rad) * curT * scale;
+            const ballY = groundY - (velocity * Math.sin(rad) * curT - 0.5 * g * curT * curT) * scale;
+
+            ctx.fillStyle = '#10B981';
+            ctx.beginPath();
+            ctx.arc(ballX, ballY, 9, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = '#ECFDF5';
+            ctx.lineWidth = 2;
+            ctx.stroke();
+
+            simTime += 0.045;
+            if (simTime > totalT + 0.8) simTime = 0;
+
+            activeSimAnimationFrame = requestAnimationFrame(loopProjectile);
+          }
+          loopProjectile();
+        }
+      }
+
+      function openVaultView() {
+        showView('view-vault');
+        const badge = document.getElementById('vault-session-badge');
+        badge.textContent = activeSession && activeSession.isPreview
+          ? 'Protected Session • Preview'
+          : `Protected Session • ${activeSession ? activeSession.name : 'Student'}`;
+
+        zoomPercent = 100;
+        applyZoom();
+        renderWatermarkOverlay();
+        renderVaultChapterDropdown();
+        selectVaultChapter(activeChapterId);
+      }
+
+      function applyZoom() {
+        document.getElementById('zoom-level-label').textContent = `${zoomPercent}%`;
+        document.getElementById('vault-zoom-wrapper').style.transform = `scale(${zoomPercent / 100})`;
+      }
+
+      document.getElementById('btn-zoom-in').addEventListener('click', () => {
+        zoomPercent = Math.min(150, zoomPercent + 10);
+        applyZoom();
+      });
+
+      document.getElementById('btn-zoom-out').addEventListener('click', () => {
+        zoomPercent = Math.max(70, zoomPercent - 10);
+        applyZoom();
+      });
+
+      document.getElementById('btn-chapter-dropdown').addEventListener('click', (e) => {
+        e.stopPropagation();
+        document.getElementById('chapter-dropdown-menu').classList.toggle('hidden');
+      });
+
+      document.addEventListener('click', (e) => {
+        const menu = document.getElementById('chapter-dropdown-menu');
+        const trigger = document.getElementById('btn-chapter-dropdown');
+        if (menu && !menu.classList.contains('hidden') && !menu.contains(e.target) && !trigger.contains(e.target)) {
+          menu.classList.add('hidden');
+        }
+      });
+
+      document.getElementById('btn-refresh-vault').addEventListener('click', () => {
+        renderWatermarkOverlay();
+        selectVaultChapter(activeChapterId);
+        showToast('Protected session & watermark refreshed');
+      });
+
+      document.getElementById('btn-leave-vault').addEventListener('click', () => {
+        document.getElementById('chapter-dropdown-menu').classList.add('hidden');
+        activeSession = null;
+        showView('view-login');
+      });
+
+      // =====================================================================
+      // ADMIN PIN GATE & DASHBOARD NAVIGATION
+      // =====================================================================
+      document.getElementById('btn-open-admin-gate').addEventListener('click', () => {
+        document.getElementById('admin-pin-input').value = '';
+        document.getElementById('admin-pin-error').classList.add('hidden');
+        showView('view-admin-pin');
+        setTimeout(() => document.getElementById('admin-pin-input').focus(), 50);
+      });
+
+      document.getElementById('btn-pin-back-vault').addEventListener('click', () => {
+        showView('view-login');
+      });
+
+      document.getElementById('admin-pin-form').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const entered = document.getElementById('admin-pin-input').value.trim();
+        if (entered === state.adminPin) {
+          document.getElementById('admin-pin-error').classList.add('hidden');
+          openAdminDashboard();
+        } else {
+          document.getElementById('admin-pin-error').classList.remove('hidden');
+        }
+      });
+
+      function openAdminDashboard() {
+        showView('view-admin');
+        switchAdminTab(currentAdminTab);
+        renderAdminDashboard();
+      }
+
+      document.getElementById('btn-admin-open-vault').addEventListener('click', () => {
+        activeSession = {
+          name: 'Admin Preview',
+          email: 'admin@shelflock.app',
+          isPreview: true
+        };
+        openVaultView();
+      });
+
+      document.getElementById('btn-admin-lock').addEventListener('click', () => {
+        showView('view-login');
+        showToast('Admin dashboard locked');
+      });
+
+      document.getElementById('btn-cloud-status-pill').addEventListener('click', () => {
+        switchAdminTab('security');
+      });
+
+      function switchAdminTab(tabName) {
+        currentAdminTab = tabName;
+        document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
+          const isTarget = btn.getAttribute('data-admin-tab') === tabName;
+          btn.className = isTarget
+            ? 'admin-tab-btn flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-semibold bg-[#1E293B] text-white transition cursor-pointer'
+            : 'admin-tab-btn flex items-center justify-center gap-1.5 py-2.5 px-2 rounded-xl text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer';
+        });
+
+        ['content', 'security', 'students', 'logs'].forEach((t) => {
+          document.getElementById(`tab-panel-${t}`).classList.toggle('hidden', t !== tabName);
+        });
+        refreshIcons();
+      }
+
+      document.querySelectorAll('.admin-tab-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          switchAdminTab(btn.getAttribute('data-admin-tab'));
+        });
+      });
+
+      function renderAdminDashboard() {
+        const cloudBtn = document.getElementById('btn-cloud-status-pill');
+        const cloudDot = document.getElementById('cloud-status-dot');
+        const cloudLabel = document.getElementById('cloud-status-label');
+        if (state.cloudConnected) {
+          cloudBtn.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border border-emerald-500/30 bg-emerald-500/10 text-emerald-400 transition cursor-pointer';
+          cloudDot.className = 'w-2 h-2 rounded-full bg-emerald-400';
+          cloudLabel.textContent = 'Cloud Connected (Supabase Live)';
+        } else if (state.missingTables) {
+          cloudBtn.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-300 transition cursor-pointer';
+          cloudDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+          cloudLabel.textContent = 'Run SQL Tables';
+        } else {
+          cloudBtn.className = 'inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium border border-amber-500/30 bg-amber-500/10 text-amber-300 transition cursor-pointer';
+          cloudDot.className = 'w-2 h-2 rounded-full bg-amber-400';
+          cloudLabel.textContent = 'Local Mode';
+        }
+
+        document.getElementById('admin-student-quota-pill').textContent = `Students: ${state.students.length} / ${state.maxStudents}`;
+        document.getElementById('dir-seats-used').textContent = `${state.students.length} of ${state.maxStudents} seats used`;
+
+        renderAdminChaptersList();
+        renderAdminSecurityTab();
+        renderAdminStudentsList();
+        renderAdminLogsTable();
+        refreshIcons();
+      }
+
+      // =====================================================================
+      // ADMIN TAB A: CHAPTERS MANAGEMENT
+      // =====================================================================
+      let newChapterType = 'PDF';
+      let newChapterSource = 'Link';
+
+      function updateAddChapterFormUI() {
+        const pdfBtn = document.getElementById('btn-type-pdf');
+        const simBtn = document.getElementById('btn-type-sim');
+        const sourceGroup = document.getElementById('pdf-source-group');
+        const linkWrap = document.getElementById('chap-link-input-wrap');
+        const fileWrap = document.getElementById('chap-file-input-wrap');
+        const urlLabel = document.getElementById('chap-url-label');
+        const urlInput = document.getElementById('new-chap-url');
+
+        if (newChapterType === 'PDF') {
+          pdfBtn.className = 'py-2 rounded-lg text-xs font-semibold bg-[#1E293B] text-white transition cursor-pointer';
+          simBtn.className = 'py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer';
+          sourceGroup.classList.remove('hidden');
+          urlLabel.textContent = 'PDF link';
+          urlInput.placeholder = 'https://.../notes.pdf';
+
+          const srcLinkBtn = document.getElementById('btn-source-link');
+          const srcUpBtn = document.getElementById('btn-source-upload');
+          if (newChapterSource === 'Link') {
+            srcLinkBtn.className = 'py-2 rounded-lg text-xs font-semibold bg-[#1E293B] text-white transition cursor-pointer';
+            srcUpBtn.className = 'py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer';
+            linkWrap.classList.remove('hidden');
+            fileWrap.classList.add('hidden');
+          } else {
+            srcUpBtn.className = 'py-2 rounded-lg text-xs font-semibold bg-[#1E293B] text-white transition cursor-pointer';
+            srcLinkBtn.className = 'py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer';
+            linkWrap.classList.add('hidden');
+            fileWrap.classList.remove('hidden');
+          }
+        } else {
+          simBtn.className = 'py-2 rounded-lg text-xs font-semibold bg-[#1E293B] text-white transition cursor-pointer';
+          pdfBtn.className = 'py-2 rounded-lg text-xs font-medium text-slate-400 hover:text-white transition cursor-pointer';
+          sourceGroup.classList.add('hidden');
+          linkWrap.classList.remove('hidden');
+          fileWrap.classList.add('hidden');
+          urlLabel.textContent = 'Simulation link';
+          urlInput.placeholder = 'https://phet.colorado.edu/sims/html/...';
+        }
+      }
+
+      document.getElementById('btn-type-pdf').addEventListener('click', () => {
+        newChapterType = 'PDF';
+        updateAddChapterFormUI();
+      });
+      document.getElementById('btn-type-sim').addEventListener('click', () => {
+        newChapterType = 'Simulation';
+        updateAddChapterFormUI();
+      });
+      document.getElementById('btn-source-link').addEventListener('click', () => {
+        newChapterSource = 'Link';
+        updateAddChapterFormUI();
+      });
+      document.getElementById('btn-source-upload').addEventListener('click', () => {
+        newChapterSource = 'Upload';
+        updateAddChapterFormUI();
+      });
+
+      document.getElementById('form-add-chapter').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const title = document.getElementById('new-chap-title').value.trim();
+        if (!title) {
+          showToast('Please enter a chapter title', 'error');
+          return;
+        }
+
+        let url = document.getElementById('new-chap-url').value.trim();
+        if (newChapterType === 'PDF' && newChapterSource === 'Upload') {
+          const fileInput = document.getElementById('new-chap-file');
+          const file = fileInput.files && fileInput.files[0];
+          url = file ? `/uploads/${file.name}` : '/uploads/chapter-notes.pdf';
+        } else if (!url) {
+          url = newChapterType === 'Simulation'
+            ? 'https://phet.colorado.edu/sims/html/projectile-motion'
+            : '/samples/chapter-notes.pdf';
+        }
+
+        state.chapters.push({
+          id: 'chap-' + Date.now(),
+          title,
+          type: newChapterType,
+          source: newChapterType === 'Simulation' ? 'Link' : newChapterSource,
+          url,
+          active: true,
+          builtinKind: newChapterType === 'Simulation' ? 'projectile' : null
+        });
+
+        document.getElementById('new-chap-title').value = '';
+        document.getElementById('new-chap-url').value = '';
+        pushLog('Admin', 'Admin', 'ADMIN', `Added chapter: ${title}`);
+        renderAdminDashboard();
+        showToast('Chapter added');
+      });
+
+      function renderAdminChaptersList() {
+        const listEl = document.getElementById('admin-chapters-list');
+        if (state.chapters.length === 0) {
+          listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">No chapters yet. Add one below.</p>`;
+          return;
+        }
+
+        listEl.innerHTML = state.chapters.map((chap, idx) => {
+          const isSim = chap.type === 'Simulation';
+          const badge = isSim
+            ? `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[10px] font-bold"><i data-lucide="monitor-play" class="w-3 h-3"></i> SIMULATION</span>`
+            : `<span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-bold"><i data-lucide="file-text" class="w-3 h-3"></i> PDF</span>`;
+
+          return `
+            <div class="bg-[#0B0F14] border border-[#1E293B] rounded-xl p-3.5 space-y-2.5">
+              <div class="flex items-start justify-between gap-3">
+                <div class="min-w-0 flex-1 space-y-1">
+                  <p class="text-sm font-semibold text-white truncate">${escapeHtml(chap.title)}</p>
+                  <div class="flex items-center gap-2 min-w-0">
+                    ${badge}
+                    <span class="text-xs font-mono text-slate-400 truncate">${escapeHtml(chap.url)}</span>
+                  </div>
+                </div>
+
+                <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input type="checkbox" data-toggle-chap="${chap.id}" ${chap.active ? 'checked' : ''} class="sr-only peer" />
+                  <div class="w-11 h-6 bg-[#1E293B] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#10B981]"></div>
+                </label>
+              </div>
+
+              <div class="flex items-center justify-between pt-1 border-t border-[#1E293B]/60">
+                <div class="flex items-center gap-1">
+                  <button type="button" data-move-up="${idx}" ${idx === 0 ? 'disabled' : ''} class="p-1.5 rounded-lg hover:bg-[#161D26] text-slate-400 hover:text-white disabled:opacity-30 transition cursor-pointer">
+                    <i data-lucide="arrow-up" class="w-3.5 h-3.5"></i>
+                  </button>
+                  <button type="button" data-move-down="${idx}" ${idx === state.chapters.length - 1 ? 'disabled' : ''} class="p-1.5 rounded-lg hover:bg-[#161D26] text-slate-400 hover:text-white disabled:opacity-30 transition cursor-pointer">
+                    <i data-lucide="arrow-down" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+
+                <div class="flex items-center gap-1">
+                  <button type="button" data-delete-chap="${chap.id}" class="p-1.5 rounded-lg hover:bg-red-500/15 text-slate-400 hover:text-red-400 transition cursor-pointer">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('[data-toggle-chap]').forEach((chk) => {
+          chk.addEventListener('change', () => {
+            const id = chk.getAttribute('data-toggle-chap');
+            const c = state.chapters.find((item) => item.id === id);
+            if (c) {
+              c.active = chk.checked;
+              pushLog('Admin', 'Admin', 'ADMIN', `${c.active ? 'Enabled' : 'Disabled'} ${c.title}`);
+              renderAdminDashboard();
+            }
+          });
+        });
+
+        listEl.querySelectorAll('[data-move-up]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = parseInt(btn.getAttribute('data-move-up'), 10);
+            if (idx > 0) {
+              const temp = state.chapters[idx - 1];
+              state.chapters[idx - 1] = state.chapters[idx];
+              state.chapters[idx] = temp;
+              saveState();
+              renderAdminDashboard();
+            }
+          });
+        });
+
+        listEl.querySelectorAll('[data-move-down]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const idx = parseInt(btn.getAttribute('data-move-down'), 10);
+            if (idx < state.chapters.length - 1) {
+              const temp = state.chapters[idx + 1];
+              state.chapters[idx + 1] = state.chapters[idx];
+              state.chapters[idx] = temp;
+              saveState();
+              renderAdminDashboard();
+            }
+          });
+        });
+
+        listEl.querySelectorAll('[data-delete-chap]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-delete-chap');
+            const removed = state.chapters.find((c) => c.id === id);
+            state.chapters = state.chapters.filter((c) => c.id !== id);
+            if (supabaseClient) {
+              supabaseClient.from('shelflock_chapters').delete().eq('id', id);
+            }
+            pushLog('Admin', 'Admin', 'ADMIN', `Deleted chapter: ${removed ? removed.title : id}`);
+            renderAdminDashboard();
+            showToast('Chapter removed');
+          });
+        });
+      }
+
+      // =====================================================================
+      // ADMIN TAB B: SECURITY, WATERMARK SLIDER & SUPABASE CLOUD SYNC
+      // =====================================================================
+      function updateWatermarkLivePreview() {
+        const prefix = document.getElementById('sec-watermark-prefix').value.trim() || 'Akash Sir PW';
+        const opacity = parseInt(document.getElementById('sec-watermark-opacity').value, 10) || 5;
+        document.getElementById('sec-opacity-val').textContent = `${opacity}%`;
+
+        const previewBox = document.getElementById('sec-watermark-live-preview');
+        const label = `${prefix} • Riya Sharma • 15 Dec 2026, 20:42`;
+        let html = '';
+        for (let i = 0; i < 6; i++) {
+          html += `<span style="transform: rotate(-18deg); opacity: ${Math.max(0.08, opacity / 65)};">${escapeHtml(label)}</span>`;
+        }
+        previewBox.innerHTML = html;
+      }
+
+      function renderAdminSecurityTab() {
+        document.getElementById('sec-sb-url').value = state.supabaseUrl || DEFAULT_SUPABASE_URL;
+        document.getElementById('sec-sb-key').value = state.supabaseAnonKey || DEFAULT_SUPABASE_KEY;
+        const badge = document.getElementById('sec-cloud-badge');
+        const discBtn = document.getElementById('btn-disconnect-supabase');
+        const missingBanner = document.getElementById('sec-missing-tables-banner');
+
+        if (state.cloudConnected) {
+          badge.textContent = 'Cloud Connected (Supabase Live)';
+          badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-emerald-500/10 border border-emerald-500/30 text-emerald-400';
+          discBtn.classList.remove('hidden');
+          missingBanner.classList.add('hidden');
+        } else if (state.missingTables) {
+          badge.textContent = 'Tables Needed';
+          badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/10 border border-amber-500/30 text-amber-300';
+          discBtn.classList.add('hidden');
+          missingBanner.classList.remove('hidden');
+        } else {
+          badge.textContent = 'Not connected';
+          badge.className = 'px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/10 border border-amber-500/30 text-amber-300';
+          discBtn.classList.add('hidden');
+          missingBanner.classList.add('hidden');
+        }
+
+        document.getElementById('sec-chat-id').value = state.chatId;
+        document.getElementById('sec-max-students').value = state.maxStudents;
+        document.getElementById('sec-req-fingerprint').checked = !!state.requireFingerprint;
+        document.getElementById('sec-watermark-prefix').value = state.watermarkPrefix;
+        document.getElementById('sec-watermark-opacity').value = state.watermarkOpacity;
+        updateWatermarkLivePreview();
+      }
+
+      document.getElementById('sec-watermark-prefix').addEventListener('input', updateWatermarkLivePreview);
+      document.getElementById('sec-watermark-opacity').addEventListener('input', updateWatermarkLivePreview);
+
+      document.getElementById('btn-copy-sql-schema').addEventListener('click', () => {
+        copyTextSafe(SUPABASE_SQL_SCHEMA, 'Supabase SQL Tables Script');
+      });
+
+      document.getElementById('btn-copy-edge-fn').addEventListener('click', () => {
+        copyTextSafe(TELEGRAM_EDGE_FUNCTION, 'Telegram Verification Function');
+      });
+
+      document.getElementById('btn-connect-supabase').addEventListener('click', () => {
+        const url = document.getElementById('sec-sb-url').value.trim();
+        const key = document.getElementById('sec-sb-key').value.trim();
+        connectAndSyncSupabase(url, key, false);
+      });
+
+      document.getElementById('btn-disconnect-supabase').addEventListener('click', () => {
+        state.cloudConnected = false;
+        supabaseClient = null;
+        saveState();
+        updateLoginStatusBanner();
+        renderAdminDashboard();
+        showToast('Disconnected from Supabase (switched to local mode)');
+      });
+
+      document.getElementById('btn-update-pin').addEventListener('click', () => {
+        const newPin = document.getElementById('sec-new-pin').value.trim();
+        if (!/^\d{4,8}$/.test(newPin)) {
+          showToast('PIN must be 4 to 8 digits', 'error');
+          return;
+        }
+        state.adminPin = newPin;
+        document.getElementById('sec-new-pin').value = '';
+        pushLog('Admin', 'Admin', 'ADMIN', 'Admin PIN updated');
+        showToast('Admin PIN updated');
+      });
+
+      document.getElementById('btn-save-security').addEventListener('click', () => {
+        state.chatId = document.getElementById('sec-chat-id').value.trim() || DEFAULT_BATCH_CHAT_ID;
+        state.maxStudents = Math.max(1, parseInt(document.getElementById('sec-max-students').value, 10) || 900);
+        state.requireFingerprint = document.getElementById('sec-req-fingerprint').checked;
+        state.watermarkPrefix = document.getElementById('sec-watermark-prefix').value.trim() || DEFAULT_WATERMARK_PREFIX;
+        state.watermarkOpacity = parseInt(document.getElementById('sec-watermark-opacity').value, 10) || DEFAULT_WATERMARK_OPACITY;
+
+        pushLog('Admin', 'Admin', 'ADMIN', `Saved settings (Watermark: ${state.watermarkPrefix} @ ${state.watermarkOpacity}%)`);
+        renderAdminDashboard();
+        showToast('Settings saved');
+      });
+
+      // =====================================================================
+      // ADMIN TAB C: STUDENT DIRECTORY & CODE GENERATOR
+      // =====================================================================
+      function generateUniqueCode() {
+        const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+        const part = () => Array.from({ length: 4 }, () => chars[Math.floor(Math.random() * chars.length)]).join('');
+        return `SL-${part()}-${part()}`;
+      }
+
+      document.getElementById('student-search-input').addEventListener('input', () => {
+        renderAdminStudentsList();
+      });
+
+      document.getElementById('form-add-student').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const email = document.getElementById('new-stu-email').value.trim().toLowerCase();
+        const name = document.getElementById('new-stu-name').value.trim();
+
+        if (!email) {
+          showToast('Please enter student email', 'error');
+          return;
+        }
+        if (state.students.length >= state.maxStudents) {
+          showToast(`Max student limit (${state.maxStudents}) reached`, 'error');
+          return;
+        }
+
+        const existing = state.students.find((s) => s.email.toLowerCase() === email);
+        if (existing) {
+          showToast(`Code already exists for ${email}: ${existing.code}`, 'error');
+          return;
+        }
+
+        const newCode = generateUniqueCode();
+        state.students.unshift({
+          id: 'stu-' + Date.now(),
+          name: name || null,
+          email,
+          via: 'IG / WEB',
+          tgId: null,
+          code: newCode,
+          deviceLocked: false,
+          deviceId: null,
+          bypassFingerprint: false
+        });
+
+        document.getElementById('new-stu-email').value = '';
+        document.getElementById('new-stu-name').value = '';
+        pushLog('Admin', 'Admin', 'ADMIN', `Access code generated for ${email}`);
+        renderAdminDashboard();
+        copyTextSafe(newCode, `Code ${newCode}`);
+      });
+
+      function renderAdminStudentsList() {
+        const listEl = document.getElementById('admin-students-list');
+        const query = document.getElementById('student-search-input').value.trim().toLowerCase();
+
+        const filtered = state.students.filter((s) => {
+          if (!query) return true;
+          return (
+            (s.name && s.name.toLowerCase().includes(query)) ||
+            s.email.toLowerCase().includes(query) ||
+            (s.tgId && String(s.tgId).includes(query)) ||
+            s.code.toLowerCase().includes(query)
+          );
+        });
+
+        if (filtered.length === 0) {
+          listEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-4">No matching students found.</p>`;
+          return;
+        }
+
+        listEl.innerHTML = filtered.map((stu) => {
+          const isTg = stu.via === 'TG';
+          const channelBadge = isTg
+            ? `<span class="px-2 py-0.5 rounded-md bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[10px] font-bold">TG</span>`
+            : `<span class="px-2 py-0.5 rounded-md bg-purple-500/15 border border-purple-500/30 text-purple-300 text-[10px] font-bold">IG / WEB</span>`;
+
+          const lockBadge = stu.deviceLocked
+            ? `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] font-medium"><i data-lucide="smartphone" class="w-3 h-3"></i> Device Locked</span>`
+            : `<span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-slate-800 border border-slate-700 text-slate-400 text-[11px] font-medium"><i data-lucide="lock-open" class="w-3 h-3"></i> No device yet</span>`;
+
+          const primaryDisplay = stu.name || stu.email;
+          const secondaryDisplay = isTg ? `TG ID ${stu.tgId}` : stu.email;
+
+          return `
+            <div class="bg-[#0B0F14] border border-[#1E293B] rounded-xl p-4 space-y-3">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0 flex-1 space-y-1">
+                  <div class="flex items-center gap-2">
+                    ${channelBadge}
+                    <p class="text-sm font-bold text-white truncate">${escapeHtml(primaryDisplay)}</p>
+                  </div>
+                  <p class="text-xs font-mono text-slate-400 truncate">${escapeHtml(secondaryDisplay)}</p>
+                  ${!isTg ? `
+                    <div class="pt-1 flex items-center gap-2">
+                      <span class="font-mono text-xs font-semibold text-emerald-400">${escapeHtml(stu.code)}</span>
+                      <button type="button" data-copy-code="${escapeHtml(stu.code)}" class="p-1 rounded-md hover:bg-[#161D26] text-slate-400 hover:text-white cursor-pointer" title="Copy access code">
+                        <i data-lucide="copy" class="w-3.5 h-3.5"></i>
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+                <div class="shrink-0">${lockBadge}</div>
+              </div>
+
+              <div class="flex items-center justify-between gap-2 pt-2 border-t border-[#1E293B]/60">
+                <div class="flex items-center gap-3 flex-wrap">
+                  <button type="button" data-reset-device="${stu.id}" class="px-3 py-1.5 rounded-lg bg-[#161D26] hover:bg-[#1E293B] border border-[#1E293B] text-xs font-medium text-slate-200 transition cursor-pointer">
+                    Reset Device Lock
+                  </button>
+
+                  <label class="inline-flex items-center gap-2 cursor-pointer">
+                    <input type="checkbox" data-bypass-fp="${stu.id}" ${stu.bypassFingerprint ? 'checked' : ''} class="sr-only peer" />
+                    <div class="w-9 h-5 bg-[#1E293B] rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-[#10B981]"></div>
+                    <span class="text-xs text-slate-400">Bypass Fingerprint</span>
+                  </label>
+                </div>
+
+                <button type="button" data-delete-student="${stu.id}" class="p-1.5 rounded-lg hover:bg-red-500/15 text-slate-400 hover:text-red-400 transition cursor-pointer" title="Remove student">
+                  <i data-lucide="trash-2" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        listEl.querySelectorAll('[data-copy-code]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            copyTextSafe(btn.getAttribute('data-copy-code'), 'Access code');
+          });
+        });
+
+        listEl.querySelectorAll('[data-reset-device]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-reset-device');
+            const s = state.students.find((item) => item.id === id);
+            if (s) {
+              s.deviceLocked = false;
+              s.deviceId = null;
+              pushLog('Resets', s.name || s.email, 'ADMIN', 'Device lock reset by Admin');
+              renderAdminDashboard();
+              showToast(`Device lock cleared for ${s.name || s.email}`);
+            }
+          });
+        });
+
+        listEl.querySelectorAll('[data-bypass-fp]').forEach((chk) => {
+          chk.addEventListener('change', () => {
+            const id = chk.getAttribute('data-bypass-fp');
+            const s = state.students.find((item) => item.id === id);
+            if (s) {
+              s.bypassFingerprint = chk.checked;
+              saveState();
+              showToast(`Fingerprint bypass ${s.bypassFingerprint ? 'enabled' : 'disabled'}`);
+            }
+          });
+        });
+
+        listEl.querySelectorAll('[data-delete-student]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            const id = btn.getAttribute('data-delete-student');
+            const removed = state.students.find((s) => s.id === id);
+            state.students = state.students.filter((s) => s.id !== id);
+            if (supabaseClient) {
+              supabaseClient.from('shelflock_students').delete().eq('id', id);
+            }
+            pushLog('Admin', 'Admin', 'ADMIN', `Removed student: ${removed ? (removed.name || removed.email) : id}`);
+            renderAdminDashboard();
+            showToast('Student removed');
+          });
+        });
+      }
+
+      // =====================================================================
+      // ADMIN TAB D: ACTIVITY LOGS
+      // =====================================================================
+      document.querySelectorAll('.log-filter-btn').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          currentLogFilter = btn.getAttribute('data-log-filter');
+          document.querySelectorAll('.log-filter-btn').forEach((b) => {
+            const active = b.getAttribute('data-log-filter') === currentLogFilter;
+            b.className = active
+              ? 'log-filter-btn px-3 py-1 rounded-full text-xs font-semibold bg-[#10B981] text-slate-950 cursor-pointer'
+              : 'log-filter-btn px-3 py-1 rounded-full text-xs font-medium bg-[#161D26] text-slate-300 hover:text-white cursor-pointer';
+          });
+          renderAdminLogsTable();
+        });
+      });
+
+      document.getElementById('logs-search-input').addEventListener('input', () => {
+        renderAdminLogsTable();
+      });
+
+      document.getElementById('btn-clear-logs').addEventListener('click', () => {
+        state.logs = [];
+        saveState();
+        renderAdminLogsTable();
+        showToast('Activity logs cleared');
+      });
+
+      function renderAdminLogsTable() {
+        const tbody = document.getElementById('admin-logs-tbody');
+        const query = document.getElementById('logs-search-input').value.trim().toLowerCase();
+
+        const filtered = state.logs.filter((log) => {
+          const matchesFilter = currentLogFilter === 'All' || log.event.toLowerCase() === currentLogFilter.toLowerCase();
+          const matchesQuery = !query ||
+            log.who.toLowerCase().includes(query) ||
+            log.event.toLowerCase().includes(query) ||
+            log.details.toLowerCase().includes(query);
+          return matchesFilter && matchesQuery;
+        });
+
+        document.getElementById('logs-count-label').textContent = `${filtered.length} of ${state.logs.length} events`;
+
+        if (filtered.length === 0) {
+          tbody.innerHTML = `<tr><td colspan="5" class="py-6 text-center text-slate-500">No matching events</td></tr>`;
+          return;
+        }
+
+        tbody.innerHTML = filtered.map((log) => {
+          let eventBadge = 'bg-slate-800 text-slate-300 border-slate-700';
+          if (log.event === 'Access' || log.event === 'Unlocks') {
+            eventBadge = 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30';
+          } else if (log.event === 'Block') {
+            eventBadge = 'bg-red-500/15 text-red-300 border-red-500/30';
+          } else if (log.event === 'Resets') {
+            eventBadge = 'bg-amber-500/15 text-amber-300 border-amber-500/30';
+          } else if (log.event === 'Admin') {
+            eventBadge = 'bg-sky-500/15 text-sky-300 border-sky-500/30';
+          }
+
+          return `
+            <tr class="hover:bg-[#161D26]/60">
+              <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHtml(log.time)}</td>
+              <td class="py-2.5 px-3 whitespace-nowrap">
+                <span class="px-2 py-0.5 rounded-md border text-[10px] font-semibold ${eventBadge}">${escapeHtml(log.event)}</span>
+              </td>
+              <td class="py-2.5 px-3 font-medium text-white whitespace-nowrap">${escapeHtml(log.who)}</td>
+              <td class="py-2.5 px-3 font-mono text-[11px] text-slate-400 whitespace-nowrap">${escapeHtml(log.via)}</td>
+              <td class="py-2.5 px-3 text-slate-300">${escapeHtml(log.details)}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+
+      // Boot application on window load — automatically connects to pre-configured Supabase
+      window.onload = function () {
+        setupTelegramMiniApp();
+        updateAddChapterFormUI();
+        showView('view-login');
+        refreshIcons();
+        if (state.supabaseUrl && state.supabaseAnonKey) {
+          connectAndSyncSupabase(state.supabaseUrl, state.supabaseAnonKey, true);
+        }
+      };
+    })();
+  </script>
+</body>
+</html>
