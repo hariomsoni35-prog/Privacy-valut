@@ -2346,13 +2346,29 @@ serve(async (req) => {
         if (newChapterType === 'PDF' && newChapterSource === 'Upload') {
           const fileInput = document.getElementById('new-chap-file');
           const file = fileInput.files && fileInput.files[0];
-          url = file ? `/uploads/${file.name}` : '/uploads/chapter-notes.pdf';
+         -- Allow public uploads and reads for vault-media bucket
+CREATE POLICY "Allow Public Upload" ON storage.objects
+FOR INSERT TO public WITH CHECK (bucket_id = 'vault-media');
+
+CREATE POLICY "Allow Public Read" ON storage.objects
+FOR SELECT TO public USING (bucket_id = 'vault-media');
+ url = file ? `/uploads/${file.name}` : '/uploads/chapter-notes.pdf';
         } else if (!url) {
+          const reader = new FileReader():
+    reader.onload = (e) => {
+      reader.readAsDataURL(file);
+    }url = e.target.result;
+          
+
+
+
           url = newChapterType === 'Simulation'
             ? 'https://phet.colorado.edu/sims/html/projectile-motion'
             : '/samples/chapter-notes.pdf';
         }
-
+        if(file)
+        {
+          
         state.chapters.push({
           id: 'chap-' + Date.now(),
           title,
